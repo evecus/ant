@@ -710,8 +710,10 @@ mod tests {
             "test premise: FST key should exceed the 260-byte stack buffer"
         );
 
-        let mut loaded = LoadedRuleSet::default();
-        loaded.domain_suffix_fst = ByteSource::Owned(fst_bytes.into());
+        let loaded = LoadedRuleSet {
+            domain_suffix_fst: ByteSource::Owned(fst_bytes.into()),
+            ..Default::default()
+        };
         let r = RuleSet::from_loaded("oversize-test", loaded).unwrap();
 
         assert!(r.match_domain(&suffix), "oversized suffix must match itself (heap path)");
