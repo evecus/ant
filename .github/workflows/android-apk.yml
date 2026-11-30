@@ -38,6 +38,9 @@ jobs:
           done
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ANT_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      
+      - name: Download so
+        run: wget https://github.com/evecus/ant/releases/download/ci/ant-android-arm64 -O app/src/main/jniLibs/arm64-v8a/libant.so
 
       - name: Build release APK
         env:
