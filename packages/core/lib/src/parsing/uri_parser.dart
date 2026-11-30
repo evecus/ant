@@ -99,20 +99,19 @@ Node _parseVMess(String uri) {
 TransportConfig? _buildTransportFromVMessJson(String network, Map<String, dynamic> v) {
   if (network.isEmpty) return null;
   final t = TransportConfig(type: network);
-  final path = _jstr(v['path']);
+  var path = _jstr(v['path']);
   final host = _jstr(v['host']);
   switch (network) {
     case 'ws':
     case 'xhttp':
+      // vmess JSON 的独立 ed 字段（少数机场写法）→ 拼进 path；
+      // 已拼在 path 里的 "?ed=" 原样保留。ant 内核从 path 解析 early data。
+      final ed = dynToInt(v['ed']);
+      if (ed > 0 && network == 'ws' && !path.contains('ed=')) {
+        path += path.contains('?') ? '&ed=$ed' : '?ed=$ed';
+      }
       t.path = path;
       t.host = host;
-      final ed = dynToInt(v['ed']);
-      if (ed > 0) {
-        t.maxEarlyData = ed;
-        t.earlyDataHeaderName = 'Sec-WebSocket-Protocol';
-      }
-      // ed 也可能被机场拼进 path（"path=/vless-argo?ed=2560"）— 统一规整
-      normalizeWsEarlyData(t);
     case 'http':
     case 'httpupgrade':
       t.path = path;
@@ -645,7 +644,7 @@ Node _parseWireGuard(String uri) {
 // Used by VLESS, Trojan (and any future URI-format protocol).
 // URI params:
 //   ws/httpupgrade/xhttp: path, host
-//   ws only:              ed (max_early_data), eh (early_data_header_name)
+//   ws only:              ed/eh 由机场拼进 path，原样保留（ant 内核从 path 解析）
 //   http (h2):            path, host
 //   grpc:                 serviceName (primary), path (fallback)
 //   xhttp:                mode (auto/packet-up/stream-up/stream-one)
@@ -655,16 +654,15 @@ TransportConfig? _buildTransportFromQuery(String network, Map<String, String> q)
   final t = TransportConfig(type: network);
   switch (network) {
     case 'ws':
-      t.path = q['path'] ?? '';
-      t.host = q['host'] ?? '';
-      final ed = int.tryParse((q['ed'] ?? '').trim()) ?? 0;
-      if (ed > 0) {
-        t.maxEarlyData = ed;
-        t.earlyDataHeaderName = orDefault(q['eh'] ?? '', 'Sec-WebSocket-Protocol');
+      // path 原样保留（含机场拼进去的 "?ed=2560"，ant 内核从 path 解析 early
+      // data）；独立的 ed 参数（少数机场写法）→ 拼进 path。
+      var path = q['path'] ?? '';
+      final ed = (q['ed'] ?? '').trim();
+      if (ed.isNotEmpty && int.tryParse(ed) != null && !path.contains('ed=')) {
+        path += path.contains('?') ? '&ed=$ed' : '?ed=$ed';
       }
-      // ed/eh 也可能被机场拼进 path 参数（"path=%2Fvless-argo%3Fed%3D2560"）—
-      // 提取为 maxEarlyData/earlyDataHeaderName 并清理 path（对齐 v2rayN 做法）
-      normalizeWsEarlyData(t);
+      t.path = path;
+      t.host = q['host'] ?? '';
     case 'xhttp':
       t.path = q['path'] ?? '';
       t.host = q['host'] ?? '';

@@ -75,11 +75,9 @@ void _transportUriParams(TransportConfig? t, Map<String, String> q) {
     case 'httpupgrade':
     case 'http':
     case 'xhttp':
+      // path 原样写出（early-data 参数 "?ed=" 已保留在 path 里）
       if (t.path.isNotEmpty) q['path'] = t.path;
       if (t.host.isNotEmpty) q['host'] = t.host;
-      if (t.type == 'ws' && t.maxEarlyData > 0) {
-        q['ed'] = t.maxEarlyData.toString();
-      }
       if (t.type == 'xhttp' && t.mode.isNotEmpty) q['mode'] = t.mode;
     case 'grpc':
       if (t.serviceName.isNotEmpty) q['serviceName'] = t.serviceName;
@@ -126,9 +124,7 @@ String _vmessToUri(Node n) {
     'alpn': (v.alpn ?? []).join(','),
     'fp': v.fingerprint,
   };
-  if (v.transport != null && v.transport!.maxEarlyData > 0) {
-    obj['ed'] = v.transport!.maxEarlyData;
-  }
+  // ed 不再单独输出：early-data 参数保留在 path（"?ed=..."）里随 'path' 字段写出
   return 'vmess://${_b64Std(jsonEncode(obj))}';
 }
 

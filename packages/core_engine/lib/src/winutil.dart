@@ -102,6 +102,10 @@ Future<void> deleteRegistryRun() async {
 
 /// 用计划任务注册开机自启动（/RL HIGHEST，开机后仍以管理员最高权限运行——
 /// 参考 v2rayN 对管理员自启动的做法）。
+/// 注意：schtasks /Create 创建的任务继承默认设置
+/// DisallowStartIfOnBatteries=true / StopIfGoingOnBatteries=true，
+/// 会导致电池开机时 ONLOGON 触发被挂起、插上电源后才启动。
+/// 创建后必须显式关闭这两项电池限制。
 Future<void> createScheduledTask(String exe, bool silent) async {
   final r = await Process.run('schtasks', [
     '/Create',
@@ -117,6 +121,25 @@ Future<void> createScheduledTask(String exe, bool silent) async {
   ]);
   if (r.exitCode != 0) {
     throw WinUtilException('创建计划任务失败: ${r.stderr}'.trim());
+  }
+  await _allowStartIfOnBatteries();
+}
+
+/// 允许计划任务在电池供电下启动 / 继续运行。
+/// schtasks 命令行没有暴露这两个开关，用 PowerShell 的
+/// Set-ScheduledTask 补设（改的是当前用户自己的任务，无需额外提权）。
+Future<void> _allowStartIfOnBatteries() async {
+  final ps = "\$s = New-ScheduledTaskSettingsSet "
+      "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
+      "Set-ScheduledTask -TaskName '$_taskName' -Settings \$s";
+  final r = await Process.run('powershell', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-EncodedCommand',
+    base64Encode(utf16LeBytes(ps)),
+  ]);
+  if (r.exitCode != 0) {
+    throw WinUtilException('设置电池启动许可失败: ${r.stderr}');
   }
 }
 

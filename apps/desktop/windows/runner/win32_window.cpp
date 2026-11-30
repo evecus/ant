@@ -238,6 +238,29 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
+
+    case kWmSingleInstanceShow: {
+      // 另一个进程被启动时经命名 event 请求显示本窗口（单实例收拢，见 main.cpp）。
+      // 隐藏在托盘 → 显示；最小化 → 还原；已可见则不动（避免还原最大化状态）。
+      if (!IsWindowVisible(hwnd)) {
+        ShowWindow(hwnd, SW_SHOW);
+      } else if (IsIconic(hwnd)) {
+        ShowWindow(hwnd, SW_RESTORE);
+      }
+      // SetForegroundWindow 受前台锁定限制：本线程多半不是前台线程，
+      // 用 AttachThreadInput 借用当前前台线程的输入队列权限来完成激活。
+      DWORD fg_thread =
+          ::GetWindowThreadProcessId(::GetForegroundWindow(), nullptr);
+      DWORD cur_thread = ::GetCurrentThreadId();
+      if (fg_thread != 0 && fg_thread != cur_thread) {
+        ::AttachThreadInput(cur_thread, fg_thread, TRUE);
+      }
+      ::SetForegroundWindow(hwnd);
+      if (fg_thread != 0 && fg_thread != cur_thread) {
+        ::AttachThreadInput(cur_thread, fg_thread, FALSE);
+      }
+      return 0;
+    }
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);

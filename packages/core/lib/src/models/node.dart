@@ -14,12 +14,10 @@ class TransportConfig {
   String type; // ws | http | grpc | httpupgrade | quic | xhttp
 
   // ws / http / httpupgrade
+  // ws 的 early-data 参数（?ed=2560 等）保留在 path 里原样透传，
+  // ant 内核没有独立的 max-early-data / early-data-header-name 字段。
   String path;
   String host;
-
-  // ws only
-  int maxEarlyData;
-  String earlyDataHeaderName; // usually "Sec-WebSocket-Protocol"
 
   // grpc only
   String serviceName;
@@ -31,8 +29,6 @@ class TransportConfig {
     this.type = '',
     this.path = '',
     this.host = '',
-    this.maxEarlyData = 0,
-    this.earlyDataHeaderName = '',
     this.serviceName = '',
     this.mode = '',
   });
@@ -41,9 +37,6 @@ class TransportConfig {
         'type': type,
         if (path.isNotEmpty) 'path': path,
         if (host.isNotEmpty) 'host': host,
-        if (maxEarlyData > 0) 'max_early_data': maxEarlyData,
-        if (earlyDataHeaderName.isNotEmpty)
-          'early_data_header_name': earlyDataHeaderName,
         if (serviceName.isNotEmpty) 'service_name': serviceName,
         if (mode.isNotEmpty) 'mode': mode,
       };
@@ -52,8 +45,6 @@ class TransportConfig {
         type: j['type'] as String? ?? '',
         path: j['path'] as String? ?? '',
         host: j['host'] as String? ?? '',
-        maxEarlyData: (j['max_early_data'] as num?)?.toInt() ?? 0,
-        earlyDataHeaderName: j['early_data_header_name'] as String? ?? '',
         serviceName: j['service_name'] as String? ?? '',
         mode: j['mode'] as String? ?? '',
       );

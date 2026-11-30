@@ -210,14 +210,10 @@ void _applyClashTransport(Map<String, dynamic> p, TransportConfig? t) {
   final opts = <String, dynamic>{};
   switch (t.type) {
     case 'ws':
-      // 兜底：path 里嵌的 ed/eh 提取为 max-early-data/early-data-header-name
-      normalizeWsEarlyData(t);
+      // path 原样写出（含拼在里面的 "?ed=2560"），mihomo 能识别 path 里的
+      // early-data 参数；model 不再有独立的 max-early-data 字段。
       if (t.path.isNotEmpty) opts['path'] = t.path;
       if (t.host.isNotEmpty) opts['headers'] = <String, dynamic>{'Host': t.host};
-      if (t.maxEarlyData > 0) {
-        opts['max-early-data'] = t.maxEarlyData;
-        opts['early-data-header-name'] = orDefault(t.earlyDataHeaderName, 'Sec-WebSocket-Protocol');
-      }
     case 'http':
       if (t.path.isNotEmpty) opts['path'] = t.path;
       if (t.host.isNotEmpty) opts['host'] = [t.host];

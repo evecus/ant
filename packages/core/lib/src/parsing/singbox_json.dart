@@ -219,6 +219,9 @@ String _tlsEchConfig(Map<String, dynamic>? tls) {
 }
 
 /// 将 sing-box transport 块转成我们的 TransportConfig。
+/// sing-box 的 max_early_data / early_data_header_name → 拼回 path
+/// （ant 内核没有这两个字段，只从 path 里解析 "?ed="；
+/// 自定义 early_data_header_name 无法在 path 中表达，丢弃）。
 TransportConfig? _sbTransport(dynamic t) {
   if (t is! Map) return null;
   final type = _str(t['type']);
@@ -227,8 +230,6 @@ TransportConfig? _sbTransport(dynamic t) {
     type: type,
     path: _str(t['path']),
     serviceName: _str(t['service_name']),
-    maxEarlyData: (t['max_early_data'] as num?)?.toInt() ?? 0,
-    earlyDataHeaderName: _str(t['early_data_header_name']),
   );
   final headers = t['headers'] is Map ? (t['headers'] as Map) : null;
   String? headerHost;
@@ -242,6 +243,11 @@ TransportConfig? _sbTransport(dynamic t) {
     case 'ws':
       // ws 的 Host 在 headers["Host"]
       out.host = headerHost ?? '';
+      // max_early_data → 拼回 path（path 已带 "?ed=" 时不重复追加）
+      final ed = (t['max_early_data'] as num?)?.toInt() ?? 0;
+      if (ed > 0 && !RegExp(r'[?&]ed=').hasMatch(out.path)) {
+        out.path += out.path.contains('?') ? '&ed=$ed' : '?ed=$ed';
+      }
     case 'xhttp':
       // fork 布局不一：headers["Host"]（ws 风格）或顶层 host 字符串/数组（Xray）
       if (headerHost != null && headerHost.isNotEmpty) {

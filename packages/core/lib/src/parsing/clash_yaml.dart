@@ -269,7 +269,7 @@ Node _clashProxyToNode(Map<String, dynamic> p) {
 
 /// 把 Clash proxy map 的 transport 选项解析成 TransportConfig。
 /// Clash 使用按网络划分的 `*-opts` 块：
-///   ws-opts:        { path, headers: {Host}, max-early-data, early-data-header-name }
+///   ws-opts:        { path(含 "?ed=2560"), headers: {Host} }
 ///   h2-opts:        { host: `[]string`, path }
 ///   grpc-opts:      { grpc-service-name }
 ///   httpupgrade-opts: { path, host }
@@ -287,14 +287,12 @@ TransportConfig? _clashBuildTransport(String network, Map<String, dynamic> p) {
           t.host = _str(hdrs['Host']);
           if (t.host.isEmpty) t.host = _str(hdrs['host']);
         }
+        // path 原样保留（含机场拼的 "?ed=2560"，ant 内核从 path 解析）；
+        // 显式 max-early-data 字段 → 拼回 path（model 已无独立字段）。
         final ed = dynToInt(opts['max-early-data']);
-        if (ed > 0) {
-          t.maxEarlyData = ed;
-          t.earlyDataHeaderName =
-              orDefault(_str(opts['early-data-header-name']), 'Sec-WebSocket-Protocol');
+        if (ed > 0 && !RegExp(r'[?&]ed=').hasMatch(t.path)) {
+          t.path += t.path.contains('?') ? '&ed=$ed' : '?ed=$ed';
         }
-        // path 里可能嵌 "?ed=2560"（机场 clash 订阅常见）— 统一规整
-        normalizeWsEarlyData(t);
       }
     case 'http':
       final opts = p['h2-opts'];

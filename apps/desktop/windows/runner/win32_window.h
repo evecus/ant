@@ -12,6 +12,11 @@
 // rendering and input handling
 class Win32Window {
  public:
+  // 单实例唤醒消息：第二个进程实例经命名 event（见 main.cpp）请求
+  // 显示本进程的主窗口，由常驻线程 PostMessage 到 UI 线程处理。
+  // 取较大偏移避免与 flutter 插件/插件的 WM_APP 区段冲突。
+  static constexpr UINT kWmSingleInstanceShow = WM_APP + 0x1001;
+
   struct Point {
     unsigned int x;
     unsigned int y;
