@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 智能路由节点前景（白色剪影）。自适应图标安全区为以 (54,54) 为圆心、直径 66 的圆。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 两条贯通曲线 -->
+    <path
+        android:pathData="M34,68 Q46,42 56,42 M56,42 Q70,46 78,66"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 左节点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,61 a7,7 0 1,0 0,14 a7,7 0 1,0 0,-14 z" />
+    <!-- 右节点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,59 a7,7 0 1,0 0,14 a7,7 0 1,0 0,-14 z" />
+    <!-- 中心主路由节点（白色圆环，中间透出背景蓝） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M56,30.5 a11.5,11.5 0 1,0 0,23 a11.5,11.5 0 1,0 0,-23 z M56,38 a4,4 0 1,0 0,8 a4,4 0 1,0 0,-8 z" />
+</vector>
