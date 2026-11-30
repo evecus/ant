@@ -88,7 +88,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         if (wait_result != WAIT_OBJECT_0) {
           return;
         }
-        ::PostMessage(hwnd, kWmSingleInstanceShow, 0, 0);
+        ::PostMessage(hwnd, Win32Window::kWmSingleInstanceShow, 0, 0);
       }
     }).detach();
   }
