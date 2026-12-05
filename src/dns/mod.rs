@@ -7,8 +7,8 @@ pub mod fakeip;
 pub mod cache;
 
 pub use upstream::{
-    exchange, parse_nameserver, resolve_a_via, resolve_host_via_bootstrap, set_bootstrap,
-    DnsUpstream,
+    a_records_from_response, exchange, parse_nameserver, real_cache_get, real_cache_put,
+    resolve_a_via, resolve_host_via_bootstrap, set_bootstrap, DnsUpstream,
 };
 
 use crate::config::Config;

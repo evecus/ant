@@ -563,43 +563,82 @@ fn collect_a(msg: &[u8]) -> Vec<std::net::Ipv4Addr> {
     out
 }
 
-/// 真实解析缓存项：A 记录列表 + 写入时刻。
+/// 真实解析缓存项：A 记录列表 + 过期时刻。
 type RealCacheValue = (Vec<std::net::IpAddr>, Instant);
 /// 域名 → 缓存项。
 type RealCacheMap = HashMap<String, RealCacheValue>;
 
-/// 真实解析缓存（域名 → A 记录）。与 DNS 模块的应答缓存分离：后者在 fake-ip
+/// 真实解析缓存（域名 → 地址）。与 DNS 模块的应答缓存分离：后者在 fake-ip
 /// 模式下缓存的是 fake-ip 应答，不能拿来做拨号用的真实地址。
 static REAL_CACHE: Lazy<Mutex<RealCacheMap>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
-const REAL_CACHE_TTL: Duration = Duration::from_secs(60);
+/// 缺少 TTL 信息时（如系统解析器回退）的默认缓存时长。
+const REAL_CACHE_DEFAULT_TTL: Duration = Duration::from_secs(60);
+const REAL_CACHE_MIN_TTL: Duration = Duration::from_secs(10);
+const REAL_CACHE_MAX_TTL: Duration = Duration::from_secs(300);
 const REAL_CACHE_MAX: usize = 4096;
+
+fn real_cache_key(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// 查真实解析缓存（未过期才返回）。
+pub fn real_cache_get(host: &str) -> Option<Vec<std::net::IpAddr>> {
+    let key = real_cache_key(host);
+    let mut cache = REAL_CACHE.lock().ok()?;
+    match cache.get(&key) {
+        Some((ips, exp)) if *exp > Instant::now() => Some(ips.clone()),
+        Some(_) => {
+            cache.remove(&key);
+            None
+        }
+        None => None,
+    }
+}
+
+/// 写入真实解析缓存；`ttl=None` 用默认时长，否则夹在 [10s, 300s]。
+pub fn real_cache_put(host: &str, ips: &[std::net::IpAddr], ttl: Option<Duration>) {
+    if ips.is_empty() {
+        return;
+    }
+    let ttl = ttl
+        .map(|t| t.clamp(REAL_CACHE_MIN_TTL, REAL_CACHE_MAX_TTL))
+        .unwrap_or(REAL_CACHE_DEFAULT_TTL);
+    let Ok(mut cache) = REAL_CACHE.lock() else {
+        return;
+    };
+    if cache.len() >= REAL_CACHE_MAX {
+        let now = Instant::now();
+        cache.retain(|_, (_, exp)| *exp > now);
+        if cache.len() >= REAL_CACHE_MAX {
+            cache.clear();
+        }
+    }
+    cache.insert(real_cache_key(host), (ips.to_vec(), Instant::now() + ttl));
+}
+
+/// 从 DNS 应答报文提取 A 记录（供调用方解析 DNS 应答缓存命中的报文）。
+pub fn a_records_from_response(msg: &[u8]) -> Vec<std::net::IpAddr> {
+    collect_a(msg).into_iter().map(std::net::IpAddr::V4).collect()
+}
 
 /// 经指定 DNS 上游（通常是 `direct-nameserver`）解析域名的真实 A 记录。
 ///
 /// 供 TUN / 透明代理的拨号路径使用：此时系统解析器会被 TUN 的 dns-hijack 劫持，
 /// 在 fake-ip 模式下只会拿回 fake-ip，因此必须绕开系统解析器。
 pub async fn resolve_a_via(upstream: &DnsUpstream, host: &str) -> Result<Vec<std::net::IpAddr>> {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if let Some((ips, at)) = REAL_CACHE.lock().unwrap().get(&host) {
-        if at.elapsed() < REAL_CACHE_TTL {
-            return Ok(ips.clone());
-        }
+    let host = real_cache_key(host);
+    if let Some(ips) = real_cache_get(&host) {
+        return Ok(ips);
     }
     let query = build_a_query(&host);
     let resp = exchange(upstream, &query).await?;
-    let ips: Vec<std::net::IpAddr> = collect_a(&resp)
-        .into_iter()
-        .map(std::net::IpAddr::V4)
-        .collect();
+    let ips = a_records_from_response(&resp);
     if ips.is_empty() {
         bail!("no A record for {host} via {upstream}");
     }
-    let mut cache = REAL_CACHE.lock().unwrap();
-    if cache.len() >= REAL_CACHE_MAX {
-        cache.clear();
-    }
-    cache.insert(host, (ips.clone(), Instant::now()));
+    let ttl = crate::dns::cache::response_ttl_secs(&resp, 60);
+    real_cache_put(&host, &ips, Some(Duration::from_secs(ttl as u64)));
     Ok(ips)
 }
 

@@ -297,7 +297,7 @@ async fn serve_connect(
         }
     }
 
-    let dest_addr = resolve_or_ip(&host, port, dest_ip).await?;
+    let dest_addr = dest_or_placeholder(&host, port, dest_ip);
     let decided = target::decide(&router, dest_addr, domain).await;
     tracing::debug!("{label} TCP {} → {:?} via {:?}", host, decided.host, decided.outbound);
 
@@ -450,10 +450,7 @@ async fn socks5_udp_relay(
             _ => continue,
         };
         let payload = buf[hdr_len..n].to_vec();
-        let dest = match resolve_or_ip(&dst_host, dst_port, dst_ip).await {
-            Ok(d) => d,
-            Err(_) => continue,
-        };
+        let dest = dest_or_placeholder(&dst_host, dst_port, dst_ip);
         let domain_owned: Option<String> = if dst_ip.is_none() {
             Some(dst_host.clone())
         } else if router.sniff() {
@@ -608,7 +605,7 @@ async fn handle_http(
         let (host, port) = parse_host_port(target)?;
 
         let mut domain = Some(host.clone());
-        let dest_addr = resolve_or_ip(&host, port, None).await?;
+        let dest_addr = dest_or_placeholder(&host, port, None);
         let mut peek_buf = vec![0u8; 2048];
         let ob = router.match_outbound(domain.as_deref(), Some(dest_addr.ip()));
         if ob == Outbound::Block {
@@ -678,7 +675,7 @@ async fn handle_http(
             (host.clone(), 80)
         };
 
-        let dest_addr = resolve_or_ip(&h, port, None).await?;
+        let dest_addr = dest_or_placeholder(&h, port, None);
         let decided = target::decide(&router, dest_addr, Some(h.clone())).await;
         if decided.outbound == Outbound::Block {
             stream
@@ -745,17 +742,19 @@ fn parse_host_port(s: &str) -> Result<(String, u16)> {
     }
 }
 
-async fn resolve_or_ip(host: &str, port: u16, known_ip: Option<IpAddr>) -> Result<SocketAddr> {
+/// Destination for routing. Domain targets are **not** resolved here: calling
+/// the OS resolver before the routing decision leaks the lookup in plaintext
+/// (DNS leak) even when the domain is then sent through a proxy. A domain gets
+/// an unspecified-IP placeholder instead; `target::decide` resolves it through
+/// the configured DNS (with caching) only when the route ends up `Direct`.
+fn dest_or_placeholder(host: &str, port: u16, known_ip: Option<IpAddr>) -> SocketAddr {
     if let Some(ip) = known_ip {
-        return Ok(SocketAddr::new(ip, port));
+        return SocketAddr::new(ip, port);
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, port));
+        return SocketAddr::new(ip, port);
     }
-    let mut addrs = tokio::net::lookup_host((host, port)).await?;
-    addrs
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("resolve failed for {}", host))
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
 }
 
 #[cfg(test)]
