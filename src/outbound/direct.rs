@@ -9,7 +9,17 @@ pub struct DirectOutbound;
 
 #[async_trait]
 impl OutboundDialer for DirectOutbound {
-    async fn dial_tcp(&self, addr: SocketAddr, _host_hint: Option<&str>) -> Result<BoxedStream> {
+    async fn dial_tcp(&self, addr: SocketAddr, host_hint: Option<&str>) -> Result<BoxedStream> {
+        // Callers that skip local resolution (health probes) pass an unspecified
+        // placeholder + the domain; resolve it here, only because Direct needs it.
+        let addr = match host_hint {
+            Some(h) if addr.ip().is_unspecified() && h.parse::<std::net::IpAddr>().is_err() => {
+                crate::dns::resolve_host_via_bootstrap(h, addr.port())
+                    .await
+                    .with_context(|| format!("direct resolve {h}"))?
+            }
+            _ => addr,
+        };
         let s = crate::app::sockopt::connect_tcp(addr).await.context("direct tcp connect")?;
         s.set_nodelay(true)?;
         Ok(Box::new(s))

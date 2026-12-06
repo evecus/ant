@@ -74,7 +74,17 @@ impl DnsCache {
         Some(body)
     }
 
-    pub fn put(&self, domain: &str, qtype: u16, mut body: Vec<u8>, ttl: Duration) {
+    /// Insert into memory and (when enabled) the persistent store.
+    pub fn put(&self, domain: &str, qtype: u16, body: Vec<u8>, ttl: Duration) {
+        self.put_inner(domain, qtype, body, ttl, true);
+    }
+
+    /// Insert into memory only (never touches the disk store).
+    pub fn put_mem(&self, domain: &str, qtype: u16, body: Vec<u8>, ttl: Duration) {
+        self.put_inner(domain, qtype, body, ttl, false);
+    }
+
+    fn put_inner(&self, domain: &str, qtype: u16, mut body: Vec<u8>, ttl: Duration, persist: bool) {
         if domain.is_empty() || body.len() < 12 {
             return;
         }
@@ -99,8 +109,10 @@ impl DnsCache {
                 }
             }
         }
-        if let Some(store) = &self.persistent {
-            let _ = store.dns_put(domain, qtype, &body, ttl);
+        if persist {
+            if let Some(store) = &self.persistent {
+                let _ = store.dns_put(domain, qtype, &body, ttl);
+            }
         }
     }
 }

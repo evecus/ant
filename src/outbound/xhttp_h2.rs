@@ -253,17 +253,11 @@ impl Service<Uri> for AntConnector {
                 .port_u16()
                 .unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
 
-            // DNS 解析（与 vless resolve_server 一致，走系统解析）。
-            let addr = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-                std::net::SocketAddr::new(ip, port)
-            } else {
-                let mut addrs = tokio::net::lookup_host((host, port))
-                    .await
-                    .with_context(|| format!("xhttp: resolve {host}"))?;
-                addrs
-                    .next()
-                    .ok_or_else(|| anyhow::anyhow!("xhttp: no address for {host}"))?
-            };
+            // 节点域名走 default-nameserver（bootstrap），失败才回落系统解析，
+            // 避免明文系统 DNS 泄露且在 TUN 下不被自身劫持。
+            let addr = crate::dns::resolve_host_via_bootstrap(host, port)
+                .await
+                .with_context(|| format!("xhttp: resolve {host}"))?;
 
             let tcp = crate::app::sockopt::connect_tcp(addr)
                 .await

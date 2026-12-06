@@ -10,7 +10,9 @@
 //! Rule-providers always use files and are not stored here.
 
 use anyhow::{Context, Result};
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, Durability, ReadableTable, TableDefinition};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,7 +27,22 @@ const FAKEIP: TableDefinition<'_, &str, &str> = TableDefinition::new("fakeip");
 /// Shared on-disk cache.
 pub struct AppCache {
     db: Database,
+    /// Write-behind buffers: DNS answers / fake-ip mappings are queued here and
+    /// committed together in one transaction, instead of one fsync'd commit per
+    /// DNS query (hammers flash storage on routers / phones).
+    pending: Mutex<Pending>,
 }
+
+#[derive(Default)]
+struct Pending {
+    dns: HashMap<String, Vec<u8>>,
+    fakeip: Vec<(String, String)>,
+}
+
+/// Flush interval of the background writer.
+const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+/// Flush early once this many entries are queued.
+const FLUSH_THRESHOLD: usize = 512;
 
 impl AppCache {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
@@ -48,7 +65,63 @@ impl AppCache {
             txn.commit().context("redb commit (init)")?;
         }
         info!(path = %path.display(), "app cache ready (redb)");
-        Ok(Arc::new(Self { db }))
+        let this = Arc::new(Self { db, pending: Mutex::new(Pending::default()) });
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let weak = Arc::downgrade(&this);
+            handle.spawn(async move {
+                let mut tick = tokio::time::interval(FLUSH_INTERVAL);
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    let Some(c) = weak.upgrade() else { break };
+                    let _ = tokio::task::spawn_blocking(move || c.flush()).await;
+                }
+            });
+        }
+        Ok(this)
+    }
+
+    /// Commit all queued DNS / fake-ip writes in a single transaction.
+    pub fn flush(&self) {
+        let batch = match self.pending.lock() {
+            Ok(mut g) => std::mem::take(&mut *g),
+            Err(_) => return,
+        };
+        if batch.dns.is_empty() && batch.fakeip.is_empty() {
+            return;
+        }
+        let res = (|| -> Result<()> {
+            let mut txn = self.db.begin_write().context("redb begin_write")?;
+            // Pure cache: a lost tail after a crash is fine, skip the fsync.
+            txn.set_durability(Durability::Eventual);
+            {
+                let mut t = txn.open_table(DNS)?;
+                for (k, v) in &batch.dns {
+                    t.insert(k.as_str(), v.as_slice())?;
+                }
+                let mut f = txn.open_table(FAKEIP)?;
+                for (domain, ip) in &batch.fakeip {
+                    f.insert(domain.as_str(), ip.as_str())?;
+                    f.insert(format!("ip:{ip}").as_str(), domain.as_str())?;
+                }
+            }
+            txn.commit()?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => debug!(dns = batch.dns.len(), fakeip = batch.fakeip.len(), "cache flushed"),
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "cache flush failed"),
+        }
+    }
+
+    fn queue_len_after<F: FnOnce(&mut Pending)>(&self, f: F) -> usize {
+        match self.pending.lock() {
+            Ok(mut g) => {
+                f(&mut g);
+                g.dns.len() + g.fakeip.len()
+            }
+            Err(_) => 0,
+        }
     }
 
     // ── select ─────────────────────────────────────────────────────
@@ -119,12 +192,12 @@ impl AppCache {
         val.extend_from_slice(&exp.to_be_bytes());
         val.extend_from_slice(body);
         let key = Self::dns_key(domain, qtype);
-        let txn = self.db.begin_write().context("redb begin_write")?;
+        if self.queue_len_after(|p| {
+            p.dns.insert(key, val);
+        }) >= FLUSH_THRESHOLD
         {
-            let mut table = txn.open_table(DNS)?;
-            table.insert(key.as_str(), val.as_slice())?;
+            self.flush();
         }
-        txn.commit()?;
         Ok(())
     }
 
@@ -157,14 +230,17 @@ impl AppCache {
     }
 
     pub fn fakeip_put(&self, domain: &str, ip: &str) -> Result<()> {
-        let txn = self.db.begin_write().context("redb begin_write")?;
+        if self.queue_len_after(|p| p.fakeip.push((domain.to_string(), ip.to_string())))
+            >= FLUSH_THRESHOLD
         {
-            let mut table = txn.open_table(FAKEIP)?;
-            table.insert(domain, ip)?;
-            let rev = format!("ip:{ip}");
-            table.insert(rev.as_str(), domain)?;
+            self.flush();
         }
-        txn.commit()?;
         Ok(())
+    }
+}
+
+impl Drop for AppCache {
+    fn drop(&mut self) {
+        self.flush();
     }
 }

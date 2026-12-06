@@ -173,7 +173,7 @@ pub async fn answer_query(query: &[u8], router: &Router) -> Result<Vec<u8>> {
                 if let Some(ip) = router.allocate_fakeip(&domain, false) {
                     tracing::debug!("dns fakeip {domain} A -> {ip}");
                     let resp = build_fakeip_answer(query, ip);
-                    cache_put(router, &domain, qtype, &resp, Duration::from_secs(60));
+                    cache_put_mem(router, &domain, qtype, &resp, Duration::from_secs(60));
                     return Ok(resp);
                 }
             }
@@ -184,7 +184,7 @@ pub async fn answer_query(query: &[u8], router: &Router) -> Result<Vec<u8>> {
                 if let Some(ip) = router.allocate_fakeip(&domain, true) {
                     tracing::debug!("dns fakeip {domain} AAAA -> {ip}");
                     let resp = build_fakeip_answer(query, ip);
-                    cache_put(router, &domain, qtype, &resp, Duration::from_secs(60));
+                    cache_put_mem(router, &domain, qtype, &resp, Duration::from_secs(60));
                     return Ok(resp);
                 }
             }
@@ -220,6 +220,14 @@ pub async fn answer_query(query: &[u8], router: &Router) -> Result<Vec<u8>> {
 fn cache_put(router: &Router, domain: &str, qtype: u16, resp: &[u8], ttl: Duration) {
     if let Some(cache) = router.dns_cache() {
         cache.put(domain, qtype, resp.to_vec(), ttl);
+    }
+}
+
+/// Memory-only: fake-ip answers are never persisted — the domain↔fake-ip mapping
+/// is already stored by the fake-ip pool, and a 60s answer is worthless on disk.
+fn cache_put_mem(router: &Router, domain: &str, qtype: u16, resp: &[u8], ttl: Duration) {
+    if let Some(cache) = router.dns_cache() {
+        cache.put_mem(domain, qtype, resp.to_vec(), ttl);
     }
 }
 

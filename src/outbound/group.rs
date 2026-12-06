@@ -675,10 +675,13 @@ pub async fn delay_ms(dialer: &dyn OutboundDialer, url: &str) -> Option<u32> {
 
 async fn probe(dialer: &dyn OutboundDialer, url: &str) -> Option<Duration> {
     let (host, port, path) = parse_http_url(url)?;
-    let addr = tokio::net::lookup_host((host.as_str(), port))
-        .await
-        .ok()?
-        .next()?;
+    // No local resolution: a proxy dialer resolves `host` remotely (host hint);
+    // DirectOutbound resolves the placeholder itself. Resolving here would leak
+    // the probe domain through the OS resolver on every health check.
+    let addr = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => SocketAddr::new(ip, port),
+        Err(_) => SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), port),
+    };
     let start = Instant::now();
     if port == 443 || url.contains("https://") {
         let _stream = dialer.dial_tcp(addr, Some(&host)).await.ok()?;
