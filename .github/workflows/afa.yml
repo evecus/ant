@@ -1,4 +1,4 @@
-name: Android APK ci
+name: AFA
 
 on:
   workflow_dispatch:
