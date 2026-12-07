@@ -50,7 +50,7 @@ jobs:
           ANT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ ! -f gradlew ]; then
-            gradle wrapper --gradle-version 8.9
+            gradle wrapper --gradle-version 8.13
           fi
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
