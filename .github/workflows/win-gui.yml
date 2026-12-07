@@ -39,10 +39,10 @@ jobs:
           $ok = $false
           try {
             # 固定 tag = ci
-            gh release download ci --repo $repo --pattern "ant-windows-x86_64.exe" --dir "bin" --clobber | Out-Null
+            gh release download ci --repo $repo --pattern "ant-windows-x64.exe" --dir "bin" --clobber | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "gh release download 退出码 $LASTEXITCODE" }
-            if (Test-Path "bin\ant-windows-x86_64.exe") {
-              Move-Item "bin\ant-windows-x86_64.exe" "bin\ant.exe" -Force
+            if (Test-Path "bin\ant-windows-x64.exe") {
+              Move-Item "bin\ant-windows-x64.exe" "bin\ant.exe" -Force
               $ok = $true
               Write-Host "ant.exe downloaded from $repo (release tag: ci)"
             }
