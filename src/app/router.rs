@@ -565,6 +565,11 @@ impl Router {
         no_resolve: bool,
     ) -> bool {
         use crate::config::RuleKind;
+        // 0.0.0.0 / :: is the "not resolved yet" placeholder used by the mixed /
+        // HTTP / SOCKS inbounds for domain targets, never a real address. It must
+        // not hit IP rules (e.g. geoip-private contains 0.0.0.0/8), otherwise every
+        // unmatched domain is routed DIRECT and resolved with the local DNS.
+        let dst_ip = dst_ip.filter(|a| !a.is_unspecified());
         match kind {
             RuleKind::Match => true,
             RuleKind::RuleSet(name) => {
