@@ -23,6 +23,8 @@ package com.ant.proxy
  */
 data class AppSettings(
     val ipv6: Boolean = DEFAULT_IPV6,
+    /** 绕过私有 / 内网 / 保留地址：目的地址落在这些网段时直连，不再走 route: 规则。 */
+    val bypassPrivate: Boolean = DEFAULT_BYPASS_PRIVATE,
     val dnsMode: String = DEFAULT_DNS_MODE,
     val directDns: String = DEFAULT_DIRECT_DNS,
     val proxyDns: String = DEFAULT_PROXY_DNS,
@@ -37,6 +39,7 @@ data class AppSettings(
     companion object {
         // SharedPreferences key（与 MTU / DNS_HIJACK / LOG_LEVEL 等历史 key 并存）
         const val KEY_IPV6 = "ipv6"
+        const val KEY_BYPASS_PRIVATE = "bypass_private"
         const val KEY_DNS_MODE = "dns_mode"
         const val KEY_DIRECT_DNS = "direct_dns"
         const val KEY_PROXY_DNS = "proxy_dns"
@@ -48,6 +51,8 @@ data class AppSettings(
 
         /** 默认关闭：afa 的 VpnService 原本只建 IPv4 TUN，关闭时内核与 App 行为一致。 */
         const val DEFAULT_IPV6 = false
+        /** 默认开启：VPN 把 0.0.0.0/0 全引进 TUN，不绕过的话内网地址会走兜底的代理。 */
+        const val DEFAULT_BYPASS_PRIVATE = true
         const val DEFAULT_DNS_MODE = "redir-host"
         const val DEFAULT_DIRECT_DNS = "223.5.5.5:53"
         const val DEFAULT_PROXY_DNS = "https://1.1.1.1/dns-query"
@@ -175,6 +180,10 @@ data class AppSettings(
     /** 渲染顶层 `ipv6:` 与 `api:`（关闭时省略 api 行，ant 默认空串即不启动）。 */
     fun renderGlobal(): String = buildString {
         append("ipv6: ").append(ipv6).append('\n')
+        // ant 内置私有 / 保留网段（10/8、172.16/12、192.168/16、127/8、169.254/16、
+        // 100.64/10、fc00::/7、fe80::/10 等）命中即直连，且跳过 route:。
+        // fake-ip 地址会先映射回域名再走规则，不受此项影响。
+        append("bypass-private-ip: ").append(bypassPrivate).append('\n')
         if (apiEnabled) {
             // validate() 已保证可解析；规范化后写入，`:port` / `port` 统一成 127.0.0.1:port
             val ep = parseApiAddress(apiAddress) ?: parseApiAddress(DEFAULT_API_ADDRESS)!!

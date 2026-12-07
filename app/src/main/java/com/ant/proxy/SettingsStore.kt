@@ -22,6 +22,9 @@ object SettingsStore {
             ?: AppSettings.DEFAULT_FAKEIP_FILTER
         return AppSettings(
             ipv6 = p.getBoolean(AppSettings.KEY_IPV6, AppSettings.DEFAULT_IPV6),
+            bypassPrivate = p.getBoolean(
+                AppSettings.KEY_BYPASS_PRIVATE, AppSettings.DEFAULT_BYPASS_PRIVATE
+            ),
             dnsMode = p.getString(AppSettings.KEY_DNS_MODE, AppSettings.DEFAULT_DNS_MODE)
                 ?: AppSettings.DEFAULT_DNS_MODE,
             directDns = p.getString(AppSettings.KEY_DIRECT_DNS, AppSettings.DEFAULT_DIRECT_DNS)
@@ -43,6 +46,7 @@ object SettingsStore {
     fun save(context: Context, settings: AppSettings) {
         prefs(context).edit()
             .putBoolean(AppSettings.KEY_IPV6, settings.ipv6)
+            .putBoolean(AppSettings.KEY_BYPASS_PRIVATE, settings.bypassPrivate)
             .putString(AppSettings.KEY_DNS_MODE, settings.dnsMode)
             .putString(AppSettings.KEY_DIRECT_DNS, settings.directDns.trim())
             .putString(AppSettings.KEY_PROXY_DNS, settings.proxyDns.trim())

@@ -77,16 +77,6 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
     }
 }
 
-@Composable
-private fun SettingNote(text: String) {
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = text,
-        fontSize = 12.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -112,6 +102,7 @@ fun SettingsScreen(
         mutableStateOf(prefs.getString(AntProcessManager.KEY_LOG_LEVEL, "info") ?: "info")
     }
     var ipv6 by remember { mutableStateOf(saved.ipv6) }
+    var bypassPrivate by remember { mutableStateOf(saved.bypassPrivate) }
     var dnsMode by remember { mutableStateOf(saved.dnsMode) }
     var directDns by remember { mutableStateOf(saved.directDns) }
     var proxyDns by remember { mutableStateOf(saved.proxyDns) }
@@ -205,7 +196,11 @@ fun SettingsScreen(
                 checked = ipv6,
                 onCheckedChange = { ipv6 = it }
             )
-            SettingNote(stringResource(R.string.settings_ipv6_note))
+            SwitchRow(
+                label = stringResource(R.string.settings_bypass_private),
+                checked = bypassPrivate,
+                onCheckedChange = { bypassPrivate = it }
+            )
 
             SectionTitle(stringResource(R.string.settings_section_dns))
             Text(stringResource(R.string.settings_dns_mode_label), fontSize = 14.sp)
@@ -223,7 +218,6 @@ fun SettingsScreen(
                     }
                 }
             }
-            SettingNote(stringResource(R.string.settings_dns_mode_note))
 
             // fakeip 专属：过滤模式 + 引用规则集。redir-host 时整块隐藏。
             if (dnsMode == "fakeip") {
@@ -251,7 +245,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-                SettingNote(stringResource(R.string.settings_fakeip_filter_mode_note))
 
                 Spacer(Modifier.height(14.dp))
                 Text(stringResource(R.string.settings_fakeip_filter_label), fontSize = 14.sp)
@@ -287,7 +280,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-                SettingNote(stringResource(R.string.settings_fakeip_filter_note))
             }
 
             Spacer(Modifier.height(12.dp))
@@ -306,7 +298,6 @@ fun SettingsScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            SettingNote(stringResource(R.string.settings_dns_hint))
 
             SectionTitle(stringResource(R.string.settings_section_api))
             SwitchRow(
@@ -320,13 +311,10 @@ fun SettingsScreen(
                     value = apiAddress,
                     onValueChange = { apiAddress = it },
                     label = { Text(stringResource(R.string.settings_api_address_label)) },
-                    placeholder = { Text(AppSettings.DEFAULT_API_ADDRESS) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                SettingNote(stringResource(R.string.settings_api_address_note))
             }
-            SettingNote(stringResource(R.string.settings_api_note))
 
             Spacer(Modifier.height(32.dp))
             Button(
@@ -334,6 +322,7 @@ fun SettingsScreen(
                     val value = mtu.toIntOrNull()
                     val candidate = AppSettings(
                         ipv6 = ipv6,
+                        bypassPrivate = bypassPrivate,
                         dnsMode = dnsMode,
                         directDns = directDns,
                         proxyDns = proxyDns,
@@ -368,13 +357,6 @@ fun SettingsScreen(
             ) {
                 Text(stringResource(R.string.btn_save))
             }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.settings_note),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
         }
     }
