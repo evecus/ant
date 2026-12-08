@@ -9,8 +9,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: 21mixed
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
