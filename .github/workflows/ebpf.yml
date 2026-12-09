@@ -1,0 +1,86 @@
+name: ebpf ci
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Linux musl static builds with the eBPF datapath (`--features ebpf`).
+  # The kernel object (ant-ebpf, bpfel-unknown-none) is built first with
+  # nightly + bpf-linker and embedded into the binary via include_bytes!.
+  build:
+    name: ebpf ${{ matrix.name }}
+    runs-on: ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            name: linux-x86_64
+            run: ubuntu-latest
+            linker_arch: x86_64
+          - target: aarch64-unknown-linux-musl
+            name: linux-arm64
+            run: ubuntu-24.04-arm
+            linker_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install stable + musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      # Do NOT list bpfel-unknown-none: it has no prebuilt rust-std; the
+      # object is built with -Zbuild-std=core instead.
+      - name: Install nightly + rust-src (for eBPF)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ant-ebpf
+          key: ebpf-${{ matrix.name }}
+
+      # Prebuilt bpf-linker (https://github.com/aya-rs/bpf-linker#installation).
+      - name: Install bpf-linker (prebuilt)
+        run: |
+          set -eux
+          curl -fsSL -o bpf-linker.tar.zst \
+            https://github.com/aya-rs/bpf-linker/releases/latest/download/bpf-linker-${{ matrix.linker_arch }}-unknown-linux-musl.tar.zst
+          mkdir -p "$HOME/.local/bin"
+          tar -xpf bpf-linker.tar.zst -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build eBPF object
+        working-directory: ant-ebpf
+        run: cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
+
+      - name: Clippy (ebpf feature)
+        run: cargo +stable clippy --features ebpf --all-targets -- -D warnings
+
+      - name: Test (ebpf feature)
+        run: cargo +stable test --features ebpf
+
+      - name: Build ant (static musl, ebpf)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static -C link-self-contained=yes"
+        run: cargo +stable build --release --features ebpf --target ${{ matrix.target }}
+
+      - name: Collect artifact
+        run: cp target/${{ matrix.target }}/release/ant ant-${{ matrix.name }}-ebpf
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ant-${{ matrix.name }}-ebpf
+          path: ant-${{ matrix.name }}-ebpf
+          if-no-files-found: error
