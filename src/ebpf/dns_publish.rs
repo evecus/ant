@@ -151,7 +151,10 @@ impl Publisher {
                 }
             }
             if st.len() > MAX_ENTRIES {
-                removes = evict_oldest(&mut st, st.len() - MAX_ENTRIES * 9 / 10);
+                // Compute first: `&mut st` (DerefMut on the guard) and
+                // `st.len()` cannot overlap in one call.
+                let excess = st.len() - MAX_ENTRIES * 9 / 10;
+                removes = evict_oldest(&mut st, excess);
             }
         }
         self.apply(&writes, &removes, changed);
