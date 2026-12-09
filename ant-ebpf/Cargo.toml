@@ -5,6 +5,11 @@ edition = "2021"
 license = "GPL-3.0-only"
 publish = false
 
+# Standalone workspace root: this crate targets bpfel-unknown-none and must
+# never be resolved as part of the parent workspace (ant). Without this table
+# cargo walks up, finds ../Cargo.toml and refuses to build.
+[workspace]
+
 [dependencies]
 aya-ebpf = "0.2"
 aya-ebpf-bindings = "0.2"
