@@ -1,7 +1,7 @@
 //! Transparent TCP/UDP listeners created inside `antns` and published into
 //! the LISTEN_SOCKETS sockmap that the sk_lookup program assigns packets to.
 //! Ported from silk `listener.rs`; every fd is non-blocking because ant's
-//! TPROXY handlers (tokio) consume them directly.
+//! the relay (relay.rs, tokio) consumes them directly.
 //!
 //! UDP: one group of parallel sockets per family; sk_lookup pins each flow to
 //! one of them by 5-tuple hash, so each socket can own its session table.

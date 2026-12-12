@@ -139,3 +139,4 @@ opt-level = 2
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1.35", features = ["test-util"] }

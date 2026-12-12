@@ -20,50 +20,6 @@ use tokio::sync::{mpsc, Mutex};
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
 
-/// Which inbound a transparent connection came through. The TPROXY port and
-/// the eBPF datapath (`ebpf:`) share the handlers below; only the stats label
-/// and the DNS policy differ.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct InboundCtx {
-    /// `inbound` label in the connection table (`tproxy` / `ebpf`).
-    pub label: &'static str,
-    /// Port 53 is always answered by ant's DNS module, whatever
-    /// `dns.route-hijack` says. Set by the eBPF datapath when the kernel
-    /// hijacks :53 (`ebpf.dns-hijack`); requires `dns.enable`.
-    pub force_dns: bool,
-    /// Came through the eBPF datapath: apply `ebpf.cgroup-proxy`.
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub ebpf: bool,
-}
-
-const TPROXY_CTX: InboundCtx = InboundCtx {
-    label: "tproxy",
-    force_dns: false,
-    ebpf: false,
-};
-
-/// `ebpf.cgroup-proxy`: the kernel recorded that this flow comes from a
-/// cgroup forced through an outbound. `block` (from the Router) still wins.
-fn apply_forced(
-    ictx: InboundCtx,
-    peer: SocketAddr,
-    dest: SocketAddr,
-    udp: bool,
-    mut t: target::DialTarget,
-) -> target::DialTarget {
-    #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-    if ictx.ebpf && t.outbound != Outbound::Block {
-        if let Some(o) = crate::ebpf::forced_outbound(peer, dest, udp) {
-            tracing::debug!("{} {} cgroup-proxy -> {}", ictx.label, dest, o.label());
-            t.outbound = o;
-            t.rule = "CGROUP-PROXY".into();
-        }
-    }
-    #[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-    let _ = (ictx, peer, dest, udp);
-    t
-}
-
 pub async fn run_tproxy(
     port: u16,
     bind_address: String,
@@ -127,7 +83,7 @@ async fn run_tproxy_tcp(
         let router = router.clone();
         let outbounds = outbounds.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_tproxy_tcp(stream, peer, TPROXY_CTX, router, outbounds).await {
+            if let Err(e) = handle_tproxy_tcp(stream, peer, router, outbounds).await {
                 tracing::debug!("tproxy tcp {peer}: {e:#}");
             }
         });
@@ -160,10 +116,9 @@ fn bind_tproxy_tcp(addr: SocketAddr) -> Result<TcpListener> {
     Ok(TcpListener::from_std(std_listener)?)
 }
 
-pub(crate) async fn handle_tproxy_tcp(
+async fn handle_tproxy_tcp(
     stream: TcpStream,
     peer: SocketAddr,
-    ictx: InboundCtx,
     router: Arc<Router>,
     outbounds: Arc<OutboundManager>,
 ) -> Result<()> {
@@ -200,13 +155,12 @@ pub(crate) async fn handle_tproxy_tcp(
             }
         }
     }
-    if (router.hijack_dns() || ictx.force_dns) && dest.port() == 53 {
-        tracing::debug!("{} tcp hijack dns {peer} -> {dest}", ictx.label);
+    if router.hijack_dns() && dest.port() == 53 {
+        tracing::debug!("tproxy tcp hijack dns {peer} -> {dest}");
         return hijack_dns_tcp(stream, router).await;
     }
 
     let target = target::decide(&router, dest, domain).await;
-    let target = apply_forced(ictx, peer, dest, false, target);
     if target.outbound == Outbound::Block {
         tracing::debug!("tproxy tcp block {} ({:?})", dest, target.host);
         return Ok(());
@@ -216,7 +170,7 @@ pub(crate) async fn handle_tproxy_tcp(
         dest: target.addr,
         dest_host: target.host.clone(),
         network: "tcp",
-        inbound: ictx.label,
+        inbound: "tproxy",
         rule: target.rule.clone(),
         outbound: target.outbound.label(),
     });
@@ -251,16 +205,15 @@ async fn run_tproxy_udp(
     tracing::info!("tproxy UDP listening on {}", bind);
 
     let raw = Arc::new(RawSockets::new(bind).context("create raw socket (need CAP_NET_RAW)")?);
-    serve_tproxy_udp(sock, raw, TPROXY_CTX, router, outbounds).await
+    serve_tproxy_udp(sock, raw, router, outbounds).await
 }
 
 /// Receive loop of a transparent UDP socket (`IP_RECVORIGDSTADDR` set):
 /// one session task per (client, original destination). Replies are sent
 /// from `raw` with the original destination as their source address.
-pub(crate) async fn serve_tproxy_udp(
+async fn serve_tproxy_udp(
     sock: Arc<UdpSocket>,
     raw: Arc<RawSockets>,
-    ictx: InboundCtx,
     router: Arc<Router>,
     outbounds: Arc<OutboundManager>,
 ) -> Result<()> {
@@ -273,7 +226,7 @@ pub(crate) async fn serve_tproxy_udp(
         let (n, peer, dest) = match recv_tproxy_udp(&sock, &mut buf).await {
             Ok(v) => v,
             Err(e) => {
-                tracing::debug!("{} udp recv: {e:#}", ictx.label);
+                tracing::debug!("tproxy udp recv: {e:#}");
                 // Avoid busy-loop when the kernel keeps returning errors.
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 continue;
@@ -310,8 +263,8 @@ pub(crate) async fn serve_tproxy_udp(
                     let raw = raw.clone();
                     let nat = nat.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = udp_session_worker(raw, peer, dest, rx, ictx, router, outbounds).await {
-                            tracing::debug!("{} udp session {peer} -> {dest}: {e:#}", ictx.label);
+                        if let Err(e) = udp_session_worker(raw, peer, dest, rx, router, outbounds).await {
+                            tracing::debug!("tproxy udp session {peer} -> {dest}: {e:#}");
                         }
                         nat.lock().await.remove(&(peer, dest));
                     });
@@ -330,8 +283,8 @@ pub(crate) async fn serve_tproxy_udp(
         let raw = raw.clone();
         let nat = nat.clone();
         tokio::spawn(async move {
-            if let Err(e) = udp_session_worker(raw, peer, dest, rx, ictx, router, outbounds).await {
-                tracing::debug!("{} udp session {peer} -> {dest}: {e:#}", ictx.label);
+            if let Err(e) = udp_session_worker(raw, peer, dest, rx, router, outbounds).await {
+                tracing::debug!("tproxy udp session {peer} -> {dest}: {e:#}");
             }
             nat.lock().await.remove(&(peer, dest));
         });
@@ -343,7 +296,6 @@ async fn udp_session_worker(
     peer: SocketAddr,
     dest: SocketAddr,
     mut rx: mpsc::Receiver<Vec<u8>>,
-    ictx: InboundCtx,
     router: Arc<Router>,
     outbounds: Arc<OutboundManager>,
 ) -> Result<()> {
@@ -352,16 +304,13 @@ async fn udp_session_worker(
         None => return Ok(()),
     };
     let sniffed = sniffer::sniff_udp_ex(&first, router.sniff(), router.hijack_dns());
-    if (ictx.force_dns && dest.port() == 53)
-        || (router.hijack_dns() && (dest.port() == 53 || sniffed.dns))
-    {
-        tracing::debug!("{} udp hijack dns {peer} -> {dest}", ictx.label);
+    if router.hijack_dns() && (dest.port() == 53 || sniffed.dns) {
+        tracing::debug!("tproxy udp hijack dns {peer} -> {dest}");
         return hijack_dns_udp(raw, peer, dest, first, rx, router).await;
     }
     let sniff_quic_hit = sniffed.quic;
     let sniffed = sniffed.domain;
     let target = target::decide(&router, dest, sniffed).await;
-    let target = apply_forced(ictx, peer, dest, true, target);
     if let Some(ref d) = target.host {
         tracing::debug!("tproxy udp sniff {} -> domain={d} via {:?}", dest, target.outbound);
     }
@@ -378,7 +327,7 @@ async fn udp_session_worker(
         dest: target.addr,
         dest_host: target.host.clone(),
         network,
-        inbound: ictx.label,
+        inbound: "tproxy",
         rule: target.rule.clone(),
         outbound: target.outbound.label(),
     });
@@ -579,24 +528,13 @@ fn new_raw_socket(v6: bool) -> io::Result<Socket> {
 }
 
 /// Raw sockets used to spoof the reply source address. A dual-stack listener
-/// needs one per address family. Raw sockets route in the network namespace
-/// they were created in: the eBPF datapath creates its set inside `antns`.
-pub(crate) struct RawSockets {
+/// needs one per address family.
+struct RawSockets {
     v4: Option<Socket>,
     v6: Option<Socket>,
 }
 
 impl RawSockets {
-    /// One raw socket per requested family (the eBPF listeners are
-    /// single-family sockets, so there is no dual-stack bind to infer from).
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub(crate) fn for_families(v4: bool, v6: bool) -> io::Result<Self> {
-        Ok(Self {
-            v4: if v4 { Some(new_raw_socket(false)?) } else { None },
-            v6: if v6 { Some(new_raw_socket(true)?) } else { None },
-        })
-    }
-
     fn new(bind: SocketAddr) -> io::Result<Self> {
         if bind.is_ipv4() {
             return Ok(Self { v4: Some(new_raw_socket(false)?), v6: None });

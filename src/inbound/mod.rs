@@ -18,6 +18,3 @@ pub use redir::run_redir;
 pub(crate) use redir::handle_connection as handle_redir_connection;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use tproxy::run_tproxy;
-// The eBPF datapath feeds its transparent listeners into the same handlers.
-#[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-pub(crate) use tproxy::{handle_tproxy_tcp, serve_tproxy_udp, InboundCtx, RawSockets};

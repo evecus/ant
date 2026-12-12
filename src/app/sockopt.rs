@@ -418,6 +418,34 @@ pub fn bind_udp_listener(addr: SocketAddr) -> std::io::Result<(UdpSocket, Socket
     }
 }
 
+/// Let the kernel notice an outbound TCP path that died without a FIN/RST
+/// (Wi-Fi <-> cellular switch, NAT timeout, node gone): keepalive probes after
+/// 5 min idle, and an unacknowledged transmission is abandoned after 5 min
+/// instead of the default ~15. Long intervals keep the radio asleep on phones.
+fn tune_tcp_liveness(sock: &Socket) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = sock.as_raw_fd();
+        let set = |level: libc::c_int, opt: libc::c_int, val: libc::c_int| unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                opt,
+                &val as *const _ as *const libc::c_void,
+                std::mem::size_of_val(&val) as libc::socklen_t,
+            );
+        };
+        set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 300);
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 30);
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 4);
+        set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 300_000);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = sock;
+}
+
 pub async fn connect_tcp(addr: SocketAddr) -> Result<TcpStream> {
     let domain = if addr.is_ipv4() { Domain::IPV4 } else { Domain::IPV6 };
     let sock = Socket::new(domain, Type::STREAM, None).context("tcp socket")?;
@@ -426,6 +454,7 @@ pub async fn connect_tcp(addr: SocketAddr) -> Result<TcpStream> {
         apply_bind_iface(&sock);
     }
     apply_identity(&sock);
+    tune_tcp_liveness(&sock);
     #[cfg(target_os = "windows")]
     // mihomo bindControl skips non-global-unicast destinations (loopback,
     // unspecified, multicast) so local traffic stays local.

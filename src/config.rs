@@ -250,6 +250,11 @@ pub struct EbpfConfig {
     /// New flows per source per second on LAN ingress (0 = unlimited).
     #[serde(default, rename = "new-flow-limit")]
     pub new_flow_limit: u32,
+    /// Seconds without a byte in either direction after which a relayed TCP
+    /// connection is closed (0 = never). Frees flows whose peer vanished
+    /// without a FIN/RST.
+    #[serde(default = "default_ebpf_tcp_idle_timeout", rename = "tcp-idle-timeout")]
+    pub tcp_idle_timeout: u64,
     /// cgroup v2 paths whose host-originated traffic is never captured.
     /// A bare name `foo` means `system.slice/foo.service`.
     #[serde(default, rename = "bypass-cgroup")]
@@ -347,6 +352,7 @@ impl Default for EbpfConfig {
             redirect_peer: None,
             steering_mark: default_ebpf_steering_mark(),
             new_flow_limit: 0,
+            tcp_idle_timeout: default_ebpf_tcp_idle_timeout(),
             bypass_cgroup: Vec::new(),
             dns_warmup: default_ebpf_dns_warmup(),
             lan_bypass_ip: Vec::new(),
@@ -356,6 +362,10 @@ impl Default for EbpfConfig {
             user_proxy: std::collections::BTreeMap::new(),
         }
     }
+}
+
+fn default_ebpf_tcp_idle_timeout() -> u64 {
+    7200
 }
 
 fn default_ebpf_dns_warmup() -> u64 {

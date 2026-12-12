@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 /// uid -> kernel mode. `forced[i]` is the uid list of the i-th `user-proxy`
 /// outbound; its mode is numbered `first_index + i` so it follows the
-/// `cgroup-proxy` outbounds in the TPROXY handlers' lookup table.
+/// `cgroup-proxy` outbounds in the relay's lookup table.
 pub fn build(bypass: &[u32], forced: &[Vec<u32>], first_index: usize) -> HashMap<u32, u8> {
     let mut m = HashMap::new();
     for uid in bypass {

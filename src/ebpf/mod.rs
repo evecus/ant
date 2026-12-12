@@ -10,7 +10,7 @@
 //!                     └─ USERSPACE → FLOW_TRACK + redirect into ant0 ─veth─> antns
 //!                                                                  sk_lookup
 //!                                                                     ↓
-//!                         transparent listeners → TPROXY handlers → Router → dialers (host ns)
+//!                         transparent listeners → relay.rs → Router → dialers (host ns)
 //! replies: ant0 ingress restores the captured framing from FLOW_TRACK
 //! ```
 //!
@@ -34,12 +34,14 @@ mod loader;
 mod maintenance;
 mod maps;
 mod ns;
+mod relay;
+mod sock;
 mod sysctl;
 mod wan_watch;
 
 use crate::app::router::{Outbound, Router};
 use crate::config::Config;
-use crate::inbound::{handle_tproxy_tcp, serve_tproxy_udp, InboundCtx, RawSockets};
+use sock::RawSockets;
 use crate::outbound::OutboundManager;
 use anyhow::{Context, Result};
 use maintenance::LiveFlows;
@@ -99,7 +101,7 @@ pub fn mark_socket(fd: std::os::fd::RawFd) {
     }
 }
 
-/// `cgroup-proxy` lookup for the TPROXY handlers.
+/// `cgroup-proxy` / `user-proxy` lookup for the relay.
 struct Forced {
     maps: Arc<Mutex<maps::StaticMaps>>,
     outbounds: Vec<Outbound>,
@@ -183,6 +185,8 @@ pub(crate) struct Opts {
     /// ant's own SO_MARK (`mark`): skbs carrying it are never captured.
     pub control_mark: u32,
     pub new_flow_limit: u32,
+    /// A TCP relay with no traffic for this long is closed (zero = never).
+    pub tcp_idle: Duration,
     pub bypass_cgroup: Vec<String>,
     /// `cgroup-proxy`, in config order: (outbound, cgroup paths).
     pub cgroup_proxy: Vec<(Outbound, Vec<String>)>,
@@ -225,6 +229,7 @@ impl Opts {
             steering_mark: e.steering_mark,
             control_mark: cfg.global.mark,
             new_flow_limit: e.new_flow_limit,
+            tcp_idle: Duration::from_secs(e.tcp_idle_timeout),
             bypass_cgroup: e.bypass_cgroup.clone(),
             cgroup_proxy: e
                 .cgroup_proxy
@@ -418,7 +423,7 @@ impl EbpfRuntime {
                 }
             }));
         }
-        // Lookup used by the TPROXY handlers to apply `cgroup-proxy`.
+        // Lookup used by the relay to apply `cgroup-proxy` / `user-proxy`.
         *FORCED.write().unwrap_or_else(|e| e.into_inner()) = Some(Forced {
             maps: maps.clone(),
             outbounds: opts
@@ -507,7 +512,7 @@ impl EbpfRuntime {
         let live = LiveFlows::default();
         self.tasks.push(maintenance::spawn(maps.clone(), live.clone(), self.stop_maintenance.clone()));
 
-        // 5. Listeners inside antns + the TPROXY handlers on top of them.
+        // 5. Listeners inside antns + the relay on top of them.
         let ls = listener::create(&mut dp, opts.ipv6, opts.udp_workers as usize)
             .context("create transparent listeners in antns")?;
         // Raw sockets route in the namespace they were created in: the UDP
@@ -516,15 +521,20 @@ impl EbpfRuntime {
             ns::with_antns(|| Ok(RawSockets::for_families(true, opts.ipv6)?))
                 .context("create raw reply sockets (need CAP_NET_RAW)")?,
         );
-        let ictx = InboundCtx { label: "ebpf", force_dns: opts.dns_hijack, ebpf: true };
+        let rctx = relay::Ctx {
+            router: router.clone(),
+            outbounds: outbounds.clone(),
+            force_dns: opts.dns_hijack,
+            tcp_idle: opts.tcp_idle,
+        };
         for l in ls.tcp {
-            self.tasks.push(tokio::spawn(run_tcp(l, live.clone(), ictx, router.clone(), outbounds.clone())));
+            self.tasks.push(tokio::spawn(relay::run_tcp(l, live.clone(), rctx.clone())));
         }
         let n_udp = ls.udp.len();
         for s in ls.udp {
-            let (raw, r, o) = (raw.clone(), router.clone(), outbounds.clone());
+            let (raw, rctx) = (raw.clone(), rctx.clone());
             self.tasks.push(tokio::spawn(async move {
-                if let Err(e) = serve_tproxy_udp(Arc::new(s), raw, ictx, r, o).await {
+                if let Err(e) = relay::run_udp(Arc::new(s), raw, rctx).await {
                     tracing::error!("ebpf udp listener: {e:#}");
                 }
             }));
@@ -714,39 +724,6 @@ fn verdict_label(v: u8) -> &'static str {
         crate::ebpf::common::VERDICT_BLOCK => "block",
         crate::ebpf::common::VERDICT_USERSPACE => "userspace",
         _ => "none",
-    }
-}
-
-/// Accept loop of one transparent TCP listener.
-async fn run_tcp(
-    listener: tokio::net::TcpListener,
-    live: LiveFlows,
-    ictx: InboundCtx,
-    router: Arc<Router>,
-    outbounds: Arc<OutboundManager>,
-) {
-    loop {
-        let (stream, peer) = match listener.accept().await {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!("ebpf accept failed: {e}");
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            }
-        };
-        let peer = crate::app::sockopt::canonical(peer);
-        // A transparent socket's local address is the original destination.
-        let guard = stream
-            .local_addr()
-            .ok()
-            .map(|orig| live.enter(maps::flow_key(peer, crate::app::sockopt::canonical(orig), false)));
-        let (r, o) = (router.clone(), outbounds.clone());
-        tokio::spawn(async move {
-            let _guard = guard;
-            if let Err(e) = handle_tproxy_tcp(stream, peer, ictx, r, o).await {
-                tracing::debug!("ebpf tcp {peer}: {e:#}");
-            }
-        });
     }
 }
 
