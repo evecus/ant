@@ -1,13 +1,10 @@
 name: build ebpf.o
 
 on:
-  #push:
-   # branches: [master]
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
-  ANDROID_API: "28"   # minSdk for the bionic binary; 28 (Android 9) or lower is fine for root daemons
 
 permissions:
   contents: write
@@ -15,7 +12,7 @@ permissions:
 jobs:
   build-android-aarch64:
     name: ant (android/aarch64, bionic)
-    runs-on: ubuntu-24.04   # x86_64 runner + NDK cross compile; NDK is preinstalled
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +43,6 @@ jobs:
           "$HOME/.local/bin/bpf-linker" --version || true
 
       - name: Build eBPF object
-        working-directory: ant-ebpf
         run: |
           cargo +nightly build --release \
             -Zbuild-std=core \
