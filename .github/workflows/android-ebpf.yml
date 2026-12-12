@@ -1,4 +1,4 @@
-name: Android arm64 ebpf ci
+name: Android ebpf ci
 
 on:
   #push:
@@ -25,12 +25,6 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Install nightly + rust-src (for eBPF)
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rust-src, llvm-tools
-          # bpfel-unknown-none has no prebuilt rust-std -> -Zbuild-std=core
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
@@ -38,26 +32,6 @@ jobs:
             .
             ant-ebpf
           key: android
-
-      - name: Install bpf-linker (prebuilt, x86_64)
-        run: |
-          set -eux
-          sudo apt-get update
-          sudo apt-get install -y zstd
-          curl -fsSL -o bpf-linker.tar.zst \
-            https://github.com/aya-rs/bpf-linker/releases/latest/download/bpf-linker-x86_64-unknown-linux-musl.tar.zst
-          mkdir -p "$HOME/.local/bin"
-          tar -xpf bpf-linker.tar.zst -C "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/bpf-linker" --version || true
-
-      - name: Build eBPF object
-        working-directory: ant-ebpf
-        run: |
-          cargo +nightly build --release \
-            -Zbuild-std=core \
-            --target bpfel-unknown-none
-          cp target/bpfel-unknown-none/release/ant-ebpf ../src/ebpf/ant-ebpf.o
 
       - name: Set up Android NDK toolchain env
         run: |
