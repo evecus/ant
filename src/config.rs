@@ -2918,9 +2918,8 @@ impl Config {
         if e.lan.is_empty() && e.wan == "none" {
             bail!("ebpf.enable=true captures nothing: set ebpf.lan and/or ebpf.wan");
         }
-        if e.lan.iter().any(|l| *l == e.wan) {
-            bail!("ebpf: interface `{}` is listed as both lan and wan", e.wan);
-        }
+        // lan 与 wan 可以是同一块网卡（与 silk 一致）：lan 挂 ingress，
+        // wan 挂 egress（+ 只观察的 ingress），互不冲突。
         if !(1..=4).contains(&e.udp_workers) {
             bail!("ebpf.udp-workers must be 1..=4 (got {})", e.udp_workers);
         }
