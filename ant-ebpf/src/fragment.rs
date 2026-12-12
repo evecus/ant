@@ -12,7 +12,7 @@
 use crate::maps::FRAG_VERDICT;
 use crate::packet::Pkt;
 use aya_ebpf::helpers::bpf_ktime_get_ns;
-use ant_ebpf_common::{FragmentKey, FragmentVerdict, FRAGMENT_VERDICT_TTL_NS};
+use crate::common::{FragmentKey, FragmentVerdict, FRAGMENT_VERDICT_TTL_NS};
 
 #[inline(always)]
 fn key(pkt: &Pkt) -> FragmentKey {

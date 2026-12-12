@@ -4,7 +4,7 @@
 
 use super::compile::{Compiled, K4, K6, CIDR_CAPACITY, SRC_CAPACITY};
 use anyhow::{Context, Result};
-use ant_ebpf_common::{
+use crate::ebpf::common::{
     DomainRouteEntry, FlowKey, RouteEntry, StatsCounters, TrackEntry, IPPROTO_TCP, IPPROTO_UDP,
     VERDICT_USERSPACE,
 };
@@ -80,7 +80,7 @@ impl StaticMaps {
 
         for pinned_pass in [true, false] {
             for (k, e) in &new.v4 {
-                let pinned = e.flags & ant_ebpf_common::ROUTE_FLAG_PINNED != 0;
+                let pinned = e.flags & crate::ebpf::common::ROUTE_FLAG_PINNED != 0;
                 if pinned == pinned_pass && self.installed.v4.get(k) != Some(e) {
                     self.cidr_v4.insert(&Key::new(k.0, k.1), *e, 0).context("CIDR_V4 insert")?;
                     self.installed.v4.insert(*k, *e);
@@ -88,7 +88,7 @@ impl StaticMaps {
                 }
             }
             for (k, e) in &new.v6 {
-                let pinned = e.flags & ant_ebpf_common::ROUTE_FLAG_PINNED != 0;
+                let pinned = e.flags & crate::ebpf::common::ROUTE_FLAG_PINNED != 0;
                 if pinned == pinned_pass && self.installed.v6.get(k) != Some(e) {
                     self.cidr_v6.insert(&Key::new(k.0, k.1), *e, 0).context("CIDR_V6 insert")?;
                     self.installed.v6.insert(*k, *e);

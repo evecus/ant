@@ -57,6 +57,7 @@ jobs:
           cargo +nightly build --release \
             -Zbuild-std=core \
             --target bpfel-unknown-none
+          cp target/bpfel-unknown-none/release/ant-ebpf ../src/ebpf/ant-ebpf.o
 
       - name: Set up Android NDK toolchain env
         run: |

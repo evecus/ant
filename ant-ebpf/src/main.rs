@@ -4,6 +4,7 @@
 #![no_main]
 
 mod action;
+mod common;
 mod fragment;
 mod inbound;
 mod maps;

@@ -320,13 +320,13 @@ fn default_ebpf_udp_workers() -> u8 {
 }
 
 /// Same value silk uses (`TPROXY_MARK`); kept in sync with
-/// `ant_ebpf_common::DEFAULT_STEERING_MARK`.
+/// `ebpf::common::DEFAULT_STEERING_MARK`.
 fn default_ebpf_steering_mark() -> u32 {
     0x2027
 }
 
 /// Skb mark bit the eBPF datapath sets on packets it already classified
-/// DIRECT (`ant_ebpf_common::CLASSIFIED_MARK`). Neither ant's SO_MARK nor the
+/// DIRECT (`ebpf::common::CLASSIFIED_MARK`). Neither ant's SO_MARK nor the
 /// steering mark may carry it.
 pub(crate) const EBPF_CLASSIFIED_MARK: u32 = 0x1000_0000;
 

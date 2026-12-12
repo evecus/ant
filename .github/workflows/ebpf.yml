@@ -65,6 +65,9 @@ jobs:
         working-directory: ant-ebpf
         run: cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
 
+      - name: Embed eBPF object
+        run: cp ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf src/ebpf/ant-ebpf.o
+
       - name: Clippy (ebpf feature)
         run: cargo +stable clippy --features ebpf --all-targets -- -D warnings
 

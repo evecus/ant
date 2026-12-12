@@ -8,7 +8,7 @@
 use crate::maps::{KEY_TCP4, KEY_TCP6, KEY_UDP4_BASE, KEY_UDP6_BASE, LISTEN_SOCKETS, PARAM};
 use aya_ebpf::bindings::bpf_sk_lookup;
 use aya_ebpf::programs::SkLookupContext;
-use ant_ebpf_common::{IPPROTO_TCP, IPPROTO_UDP, UDP_LISTENER_MAX};
+use crate::common::{IPPROTO_TCP, IPPROTO_UDP, UDP_LISTENER_MAX};
 
 const AF_INET: u32 = 2;
 const AF_INET6: u32 = 10;

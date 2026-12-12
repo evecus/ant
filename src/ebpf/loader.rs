@@ -4,7 +4,7 @@ use super::links::{ANT0_HOST, ANT0_PEER};
 use super::maps::StaticMaps;
 use super::ns::{run_cmd, with_antns};
 use super::Opts;
-use ant_ebpf_common::Param;
+use crate::ebpf::common::Param;
 use anyhow::{Context, Result};
 use aya::maps::lpm_trie::LpmTrie;
 use aya::maps::{HashMap, MapData, PerCpuArray, SockMap};
@@ -185,7 +185,7 @@ pub fn load_and_attach(
         wan_ifindex: wan.map(|(_, i)| *i).unwrap_or(0),
         // Only a fallback: MATCH is written as the 0.0.0.0/0 and ::/0 CIDR
         // entries so it can change at runtime (rule-provider updates).
-        default_verdict: ant_ebpf_common::VERDICT_USERSPACE,
+        default_verdict: crate::ebpf::common::VERDICT_USERSPACE,
         dns_hijack: u8::from(opts.dns_hijack),
         cgroup_rules: u8::from(cgroup_rules),
         flow_cache: u8::from(opts.flow_cache),
@@ -204,11 +204,10 @@ pub fn load_and_attach(
         // SK_IDENTITY (sk_storage) has no aya 0.13 wrapper; Map::Unsupported
         // still hands out its fd.
         .allow_unsupported_maps()
-        // Built by `cd ant-ebpf && cargo +nightly build --release
-        // -Zbuild-std=core --target bpfel-unknown-none` before
-        // `cargo build --features ebpf`.
+        // Prebuilt kernel object, committed as src/ebpf/ant-ebpf.o. Rebuild it
+        // with scripts/build-ebpf.sh after changing ant-ebpf/ or common.rs.
         .load(include_bytes_aligned!(
-            "../../ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf"
+            "ant-ebpf.o"
         ))
         .context("load ant-ebpf object")?;
 

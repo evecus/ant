@@ -14,7 +14,6 @@ publish = false
 aya-ebpf = "0.2"
 aya-ebpf-bindings = "0.2"
 aya-ebpf-cty = "0.3"
-ant-ebpf-common = { path = "../ant-ebpf-common" }
 
 [profile.release]
 opt-level = 2

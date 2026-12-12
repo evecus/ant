@@ -38,7 +38,7 @@ use aya_ebpf::programs::TcContext;
 use aya_ebpf_bindings::helpers::{
     bpf_redirect, bpf_redirect_peer, bpf_skb_change_head, bpf_skb_store_bytes,
 };
-use ant_ebpf_common::{
+use crate::common::{
     verdict_is_userspace, CGROUP_MODE_BYPASS, DNS_PORT, FlowKey, IPPROTO_TCP, IPPROTO_UDP,
     TrackEntry, CGROUP_MODE_FORCE_BASE, CLASSIFIED_MARK, FLOW_TRACK_REFRESH_NS, LINK_L2, LINK_L3,
     TCP_STATE_CLOSING, TCP_STATE_OPEN, VERDICT_BLOCK, VERDICT_DIRECT, VERDICT_USERSPACE,

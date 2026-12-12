@@ -1,4 +1,4 @@
-//! eBPF map definitions. Contract shared with `ant-ebpf-common` and the
+//! eBPF map definitions. Contract shared with `common.rs` and the
 //! userspace writers in `ant`.
 //!
 //! 在 silk 的基础上删掉了 PORT_ROUTE（ant 没有端口规则）与 NODE_STATS
@@ -12,11 +12,11 @@ use aya_ebpf::macros::{btf_map, map};
 use aya_ebpf::maps::lpm_trie::LpmTrie;
 use aya_ebpf::Global;
 use aya_ebpf_bindings::helpers::bpf_skb_ancestor_cgroup_id;
-use ant_ebpf_common::{
+use crate::common::{
     CGROUP_MAX_DEPTH, DomainRouteEntry, FlowDecisionEntry, FlowKey, FragmentKey, FragmentVerdict,
     InboundKey, NewFlowWindow, Param, RouteEntry, StatsCounters, TrackEntry,
 };
-pub use ant_ebpf_common::{KEY_TCP4, KEY_TCP6, KEY_UDP4_BASE, KEY_UDP6_BASE, LISTEN_SLOTS};
+pub use crate::common::{KEY_TCP4, KEY_TCP6, KEY_UDP4_BASE, KEY_UDP6_BASE, LISTEN_SLOTS};
 
 #[unsafe(no_mangle)]
 pub static PARAM: Global<Param> = Global::new(Param::DEFAULT);

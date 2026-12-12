@@ -24,6 +24,7 @@
 //! warm-up), `MATCH` is settled in the kernel as well.
 
 mod cgroup;
+mod common;
 mod compile;
 mod dns_publish;
 mod links;
@@ -213,7 +214,7 @@ impl Opts {
             wan: e.wan.clone(),
             ipv6,
             dns_hijack: e.dns_hijack_effective(cfg.dns.enable),
-            udp_workers: e.udp_workers.clamp(1, ant_ebpf_common::UDP_LISTENER_MAX as u8),
+            udp_workers: e.udp_workers.clamp(1, crate::ebpf::common::UDP_LISTENER_MAX as u8),
             flow_cache: e.flow_cache,
             redirect_peer: e.redirect_peer,
             steering_mark: e.steering_mark,
@@ -679,9 +680,9 @@ impl RuleCompiler {
 
 fn verdict_label(v: u8) -> &'static str {
     match v {
-        ant_ebpf_common::VERDICT_DIRECT => "direct",
-        ant_ebpf_common::VERDICT_BLOCK => "block",
-        ant_ebpf_common::VERDICT_USERSPACE => "userspace",
+        crate::ebpf::common::VERDICT_DIRECT => "direct",
+        crate::ebpf::common::VERDICT_BLOCK => "block",
+        crate::ebpf::common::VERDICT_USERSPACE => "userspace",
         _ => "none",
     }
 }
@@ -716,5 +717,20 @@ async fn run_tcp(
                 tracing::debug!("ebpf tcp {peer}: {e:#}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod abi_tests {
+    /// The kernel program carries its own copy of `common.rs`; a drifting copy
+    /// would make the kernel and userspace disagree on map layouts.
+    #[test]
+    fn common_abi_copies_in_sync() {
+        assert_eq!(
+            include_str!("common.rs"),
+            include_str!("../../ant-ebpf/src/common.rs"),
+            "src/ebpf/common.rs and ant-ebpf/src/common.rs differ; copy one over the other \
+             and rebuild src/ebpf/ant-ebpf.o"
+        );
     }
 }

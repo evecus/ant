@@ -8,7 +8,7 @@
 
 use super::loader::Datapath;
 use super::ns::with_antns;
-use ant_ebpf_common::{KEY_TCP4, KEY_TCP6, KEY_UDP4_BASE, KEY_UDP6_BASE, UDP_LISTENER_MAX};
+use crate::ebpf::common::{KEY_TCP4, KEY_TCP6, KEY_UDP4_BASE, KEY_UDP6_BASE, UDP_LISTENER_MAX};
 use anyhow::Result;
 use std::os::fd::{FromRawFd, RawFd};
 

@@ -11,7 +11,7 @@
 //! The clock must match `bpf_ktime_get_ns()`: CLOCK_MONOTONIC.
 
 use super::maps::StaticMaps;
-use ant_ebpf_common::{
+use crate::ebpf::common::{
     FlowKey, StatsCounters, DNS_PORT, DNS_TRACK_IDLE_NS, FLOW_TRACK_IDLE_NS, IPPROTO_TCP,
     IPPROTO_UDP, TCP_CLOSE_GRACE_NS, TCP_STATE_CLOSING,
 };

@@ -7,7 +7,7 @@ use crate::action::TC_ACT_UNSPEC;
 use aya_ebpf::cty::c_long;
 use aya_ebpf::programs::TcContext;
 use aya_ebpf_bindings::helpers::{bpf_skb_load_bytes, bpf_skb_load_bytes_relative};
-use ant_ebpf_common::{
+use crate::common::{
     FlowKey, IPPROTO_AH, IPPROTO_DSTOPTS, IPPROTO_FRAGMENT, IPPROTO_HOPOPTS, IPPROTO_ROUTING,
     IPPROTO_TCP, IPPROTO_UDP, LINK_L2, LINK_L3, TCP_FLAG_ACK, TCP_FLAG_FIN, TCP_FLAG_RST,
     TCP_FLAG_SYN,

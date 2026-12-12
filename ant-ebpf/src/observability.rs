@@ -8,7 +8,7 @@
 use crate::maps::{DATAPATH_STATS, NEW_FLOW_RATE, PARAM};
 use crate::packet::Pkt;
 use aya_ebpf::helpers::bpf_ktime_get_ns;
-use ant_ebpf_common::NewFlowWindow;
+use crate::common::NewFlowWindow;
 
 #[inline(always)]
 fn direct(bytes: u64) {

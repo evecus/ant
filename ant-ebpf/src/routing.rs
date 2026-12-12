@@ -17,7 +17,7 @@ use crate::maps::{
 };
 use crate::packet::Pkt;
 use aya_ebpf::maps::lpm_trie::Key;
-use ant_ebpf_common::{
+use crate::common::{
     DNS_PORT, FlowDecisionEntry, RouteEntry, ROUTE_FLAG_PINNED, VERDICT_BLOCK, VERDICT_USERSPACE,
 };
 

@@ -13,7 +13,7 @@
 use crate::maps::{FLOW_DECISION, FLOW_TRACK, UDP_INBOUND};
 use crate::packet::Pkt;
 use aya_ebpf::helpers::bpf_ktime_get_ns;
-use ant_ebpf_common::{InboundKey, DNS_PORT, UDP_INBOUND_REFRESH_NS, UDP_INBOUND_TTL_NS};
+use crate::common::{InboundKey, DNS_PORT, UDP_INBOUND_REFRESH_NS, UDP_INBOUND_TTL_NS};
 
 /// WAN ingress：记录一个入站 UDP 包（远端 = 源）。
 #[inline(never)]

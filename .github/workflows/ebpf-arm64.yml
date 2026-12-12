@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - "ant-ebpf/**"
-      - "ant-ebpf-common/**"
+      - "src/ebpf/**"
       - "src/**"
       - "Cargo.toml"
       - ".github/workflows/ebpf-arm64.yml"
@@ -64,8 +64,9 @@ jobs:
         run: |
           ls -l ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf
           file ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf || true
+          cp ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf src/ebpf/ant-ebpf.o
 
-      # No --locked: the ebpf feature adds aya / ant-ebpf-common, which the
+      # No --locked: the ebpf feature adds aya, which the
       # committed Cargo.lock may not contain yet. Commit the updated lock
       # file from this job's artifact to make later builds reproducible.
       - name: Build ant (static musl, ebpf)

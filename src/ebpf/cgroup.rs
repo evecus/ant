@@ -8,7 +8,7 @@
 //! and get re-created (new inode) at any time, so the paths are re-resolved
 //! every [`REFRESH`] and the kernel table is brought up to date by difference.
 
-use ant_ebpf_common::{CGROUP_MODE_BYPASS, CGROUP_MODE_FORCE_BASE};
+use crate::ebpf::common::{CGROUP_MODE_BYPASS, CGROUP_MODE_FORCE_BASE};
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};

@@ -2,7 +2,11 @@
 //!
 //! Mirrors honk's `honk-ebpf-common` discipline: every type here is `#[repr(C)]`
 //! and must move together with the eBPF crate and the userspace map writers.
-#![cfg_attr(not(feature = "std"), no_std)]
+// NOTE: this file exists TWICE and the copies must stay byte-identical:
+//   src/ebpf/common.rs          (userspace, module of the `ant` crate)
+//   ant-ebpf/src/common.rs      (kernel program, module of the `ant-ebpf` crate)
+// A unit test in `src/ebpf/mod.rs` (`common_abi_copies_in_sync`) enforces it.
+#![allow(dead_code)]
 
 /// 缺省 steering mark：打在送进 `antns` 的 skb 上，`antns` 里的策略路由
 /// `fwmark <steering mark> table 100` 把它们交给透明监听 socket。可由

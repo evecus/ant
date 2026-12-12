@@ -23,7 +23,7 @@
 use super::compile::outbound_verdict;
 use super::maps::StaticMaps;
 use crate::app::router::Router;
-use ant_ebpf_common::VERDICT_USERSPACE;
+use crate::ebpf::common::VERDICT_USERSPACE;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -306,7 +306,7 @@ pub fn answer_ips(m: &[u8]) -> Vec<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ant_ebpf_common::{VERDICT_BLOCK, VERDICT_DIRECT};
+    use crate::ebpf::common::{VERDICT_BLOCK, VERDICT_DIRECT};
 
     fn msg(answers: &[(u16, Vec<u8>)]) -> Vec<u8> {
         let mut m = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, answers.len() as u8, 0, 0, 0, 0];

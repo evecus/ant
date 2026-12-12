@@ -27,7 +27,7 @@
 //! (which contains 198.18.0.0/15), exactly like `Router::match_route_ex`.
 
 use crate::app::router::{Outbound, RouteIpView};
-use ant_ebpf_common::{RouteEntry, VERDICT_BLOCK, VERDICT_DIRECT, VERDICT_USERSPACE};
+use crate::ebpf::common::{RouteEntry, VERDICT_BLOCK, VERDICT_DIRECT, VERDICT_USERSPACE};
 use ipnet::IpNet;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(lpm(&c, "10.1.2.3".parse().unwrap()), VERDICT_DIRECT);
         assert_eq!(lpm(&c, "198.18.1.1".parse().unwrap()), VERDICT_USERSPACE);
         let e = c.v4.get(&(15, [198, 18, 0, 0])).unwrap();
-        assert!(e.flags & ant_ebpf_common::ROUTE_FLAG_PINNED != 0);
+        assert!(e.flags & crate::ebpf::common::ROUTE_FLAG_PINNED != 0);
     }
 
     #[test]

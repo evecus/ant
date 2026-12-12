@@ -133,7 +133,6 @@ dependencies = [
  "aes",
  "aes-gcm",
  "aho-corasick",
- "ant-ebpf-common",
  "anyhow",
  "async-trait",
  "aya",
@@ -202,13 +201,6 @@ dependencies = [
  "webpki-roots 1.0.12",
  "windows-sys 0.52.0",
  "x25519-dalek 2.0.1",
-]
-
-[[package]]
-name = "ant-ebpf-common"
-version = "0.1.0"
-dependencies = [
- "aya",
 ]
 
 [[package]]
