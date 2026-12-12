@@ -48,7 +48,7 @@ jobs:
             -Zbuild-std=core \
             --target bpfel-unknown-none
       
-      - run: cp ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf ant-ebpf.o
+      - run: cp target/bpfel-unknown-none/release/ant-ebpf ant-ebpf.o
       
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
