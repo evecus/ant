@@ -272,6 +272,66 @@ pub struct EbpfConfig {
     /// destinations keep their verdict. Same path syntax as `bypass-cgroup`.
     #[serde(default, rename = "cgroup-proxy")]
     pub cgroup_proxy: std::collections::BTreeMap<String, Vec<String>>,
+    /// Socket owner uids (numbers or user names) whose host-originated
+    /// traffic is never captured. Host traffic only; a matching cgroup rule
+    /// wins over a uid rule.
+    #[serde(default, rename = "bypass-user")]
+    pub bypass_user: Vec<UidSpec>,
+    /// Force host users through an outbound: `<node or group>: [uid | user
+    /// name, ...]`. Same semantics as `cgroup-proxy`, keyed by socket owner.
+    #[serde(default, rename = "user-proxy")]
+    pub user_proxy: std::collections::BTreeMap<String, Vec<UidSpec>>,
+}
+
+/// An `ebpf.bypass-user` / `user-proxy` entry: a numeric uid or a user name
+/// (resolved with getpwnam; on Android also `u0_a123`, `system`, ...).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum UidSpec {
+    Num(u32),
+    Name(String),
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn lookup_user(name: &str) -> Result<u32> {
+    let c = std::ffi::CString::new(name).context("user name contains NUL")?;
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: plain libc call; every pointer outlives it.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut res: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe { libc::getpwnam_r(c.as_ptr(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut res) };
+        if rc == libc::ERANGE && buf.len() < (1 << 20) {
+            buf.resize(buf.len() * 4, 0);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            bail!("unknown user {name:?}");
+        }
+        return Ok(pwd.pw_uid);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn lookup_user(name: &str) -> Result<u32> {
+    bail!("user name {name:?}: only numeric uids are supported on this platform")
+}
+
+impl UidSpec {
+    pub fn resolve(&self) -> Result<u32> {
+        let uid = match self {
+            UidSpec::Num(n) => *n,
+            UidSpec::Name(s) => match s.trim().parse::<u32>() {
+                Ok(n) => n,
+                Err(_) => lookup_user(s.trim())?,
+            },
+        };
+        // (uid_t)-1 is "no uid" in the kernel.
+        if uid == u32::MAX {
+            bail!("invalid uid {uid}");
+        }
+        Ok(uid)
+    }
 }
 
 impl Default for EbpfConfig {
@@ -292,6 +352,8 @@ impl Default for EbpfConfig {
             lan_bypass_ip: Vec::new(),
             lan_bypass_mac: Vec::new(),
             cgroup_proxy: std::collections::BTreeMap::new(),
+            bypass_user: Vec::new(),
+            user_proxy: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -2887,6 +2949,40 @@ impl Config {
                 }
             }
         }
+        // bypass-user / user-proxy: socket owner uid, host traffic only.
+        if e.cgroup_proxy.len() + e.user_proxy.len() > 200 {
+            bail!("ebpf.cgroup-proxy + ebpf.user-proxy: at most 200 outbounds in total");
+        }
+        let mut uid_modes: HashMap<u32, String> = HashMap::new();
+        let mut claim = |uid: u32, mode: &str| -> Result<()> {
+            match uid_modes.get(&uid) {
+                // The same uid twice under one mode is harmless.
+                Some(prev) if prev != mode => {
+                    bail!("ebpf: uid {uid} is listed under both `{prev}` and `{mode}` (bypass-user / user-proxy)")
+                }
+                _ => {
+                    uid_modes.insert(uid, mode.to_string());
+                    Ok(())
+                }
+            }
+        };
+        for s in &e.bypass_user {
+            let uid = s.resolve().context("ebpf.bypass-user")?;
+            claim(uid, "bypass-user")?;
+        }
+        for (ob, specs) in &e.user_proxy {
+            let n = normalize_outbound_name(ob);
+            if n == "direct" || n == "block" {
+                bail!("ebpf.user-proxy: `{ob}` must be a node or proxy-group (use bypass-user for direct)");
+            }
+            if !known.iter().any(|k| *k == n || *k == *ob) {
+                bail!("ebpf.user-proxy: unknown outbound `{ob}`");
+            }
+            for s in specs {
+                let uid = s.resolve().with_context(|| format!("ebpf.user-proxy[{ob}]"))?;
+                claim(uid, &n)?;
+            }
+        }
         if e.dns_hijack == Some(true) && !self.dns.enable {
             bail!("ebpf.dns-hijack requires dns.enable=true (ant's DNS module answers the hijacked queries)");
         }
@@ -3934,6 +4030,23 @@ rules:
         );
         assert!(parse(&ok).is_ok());
         assert_eq!(parse_mac("aa:bb:cc:dd:ee:01"), Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 1]));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn ebpf_user_rules_validation() {
+        let base = |extra: &str| iar_base(&format!("ebpf:\n  enable: true\n{extra}"));
+        // Numbers and names (`root` = 0) both resolve.
+        assert!(parse(&base("  bypass-user: [1000, root]\n  user-proxy:\n    hy2-main: [10123]\n")).is_ok());
+        assert!(parse(&base("  user-proxy:\n    direct: [1000]\n")).is_err());
+        assert!(parse(&base("  user-proxy:\n    nosuch: [1000]\n")).is_err());
+        assert!(parse(&base("  bypass-user: [no-such-user-xyz]\n")).is_err());
+        // Same uid under two modes (once by number, once by name).
+        assert!(parse(&base("  bypass-user: [0]\n  user-proxy:\n    hy2-main: [root]\n")).is_err());
+        // (uid_t)-1 is not a uid.
+        assert!(parse(&base("  bypass-user: [4294967295]\n")).is_err());
+        // Same uid twice under one mode is harmless.
+        assert!(parse(&base("  bypass-user: [1000, 1000]\n")).is_ok());
     }
 
     #[test]

@@ -11,7 +11,7 @@ use aya_ebpf::helpers::bpf_sk_storage_get;
 use aya_ebpf::macros::{btf_map, map};
 use aya_ebpf::maps::lpm_trie::LpmTrie;
 use aya_ebpf::Global;
-use aya_ebpf_bindings::helpers::bpf_skb_ancestor_cgroup_id;
+use aya_ebpf_bindings::helpers::{bpf_get_socket_uid, bpf_sk_fullsock, bpf_skb_ancestor_cgroup_id};
 use crate::common::{
     CGROUP_MAX_DEPTH, DomainRouteEntry, FlowDecisionEntry, FlowKey, FragmentKey, FragmentVerdict,
     InboundKey, NewFlowWindow, Param, RouteEntry, StatsCounters, TrackEntry,
@@ -152,6 +152,12 @@ const _: () = assert!(LISTEN_SLOTS == 10);
 #[btf_map]
 pub static CGROUP_RULES: HashMap<u64, u8, 1024, 0> = HashMap::new();
 
+/// socket owner uid -> UID_MODE_* for host-originated traffic. Filled once by
+/// userspace from `ebpf.bypass-user` / `ebpf.user-proxy`. A matching cgroup
+/// rule wins over a uid rule.
+#[btf_map]
+pub static UID_RULES: HashMap<u32, u8, 1024, 0> = HashMap::new();
+
 /// 防回环的两条识别途径：skb->mark 等于 `Param::control_mark`（ant 的
 /// SO_MARK），或 socket 带这个 sk_storage 标记（留给不经 `app::sockopt`
 /// 创建、无法打 SO_MARK 的 socket 兜底）。
@@ -172,6 +178,23 @@ pub fn is_control_plane_socket(skb: *mut aya_ebpf_bindings::bindings::__sk_buff)
     }
     let map = (&raw const SK_IDENTITY).cast_mut().cast();
     !unsafe { bpf_sk_storage_get(map, sk.cast(), core::ptr::null_mut(), 0) }.is_null()
+}
+
+/// UID_MODE_* for the socket that owns this skb (0 = no rule). Only a full
+/// socket has an owner: forwarded packets (no socket) and timewait / request
+/// socks report "no rule" instead of the kernel's overflow uid (65534), so a
+/// rule for `nobody` cannot capture them.
+#[inline(always)]
+pub fn uid_mode(skb: *mut aya_ebpf_bindings::bindings::__sk_buff) -> u8 {
+    let sk = unsafe { (*skb).__bindgen_anon_2.sk };
+    if sk.is_null() || unsafe { bpf_sk_fullsock(sk) }.is_null() {
+        return 0;
+    }
+    let uid = unsafe { bpf_get_socket_uid(skb) };
+    match UID_RULES.get_ptr(uid) {
+        Some(m) => unsafe { *m },
+        None => 0,
+    }
 }
 
 /// CGROUP_MODE_* for the socket that owns this skb (0 = no rule). Walks the

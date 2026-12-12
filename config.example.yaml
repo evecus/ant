@@ -706,5 +706,8 @@ route:
 #     - sshd                 # = system.slice/sshd.service
 #   cgroup-proxy:            # host processes forced through an outbound (node / group)
 #     hy2-main: [qbittorrent]
+#   bypass-user: [0, chrony]  # socket owner uid / user name, never captured (host traffic only)
+#   user-proxy:              # public traffic of these uids forced through an outbound
+#     hy2-main: [1000, 10123]  # Android: per-app uid (u0_aN = 10000+N); a cgroup rule wins
 #   lan-bypass-ip: [192.168.1.10]           # LAN clients never captured (needs ebpf.lan)
 #   lan-bypass-mac: ["aa:bb:cc:dd:ee:ff"]

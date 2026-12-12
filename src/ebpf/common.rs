@@ -60,6 +60,11 @@ pub const CGROUP_MODE_BYPASS: u8 = 1;
 pub const CGROUP_MODE_FORCE_BASE: u8 = 2;
 /// 强制出站最多几组（u8 编码余量）。
 pub const CGROUP_FORCE_MAX: usize = 200;
+/// UID_RULES values share the CGROUP_RULES encoding: bypass, or
+/// `UID_MODE_FORCE_BASE + i` for the i-th forced outbound (cgroup-proxy
+/// outbounds first, then user-proxy ones).
+pub const UID_MODE_BYPASS: u8 = CGROUP_MODE_BYPASS;
+pub const UID_MODE_FORCE_BASE: u8 = CGROUP_MODE_FORCE_BASE;
 /// Deepest cgroup hierarchy level searched for a matching ancestor rule.
 pub const CGROUP_MAX_DEPTH: i32 = 12;
 
@@ -155,6 +160,11 @@ pub struct Param {
     /// 1 = 配置了 `lan-bypass-ip` / `lan-bypass-mac`，LAN ingress 需要查
     /// LAN_BYPASS_* 表（否则跳过）。占用原来的填充字节，结构体大小不变。
     pub lan_bypass: u8,
+    /// Non-zero when any uid rule (`bypass-user` / `user-proxy`) is configured
+    /// (skips the per-packet uid lookup otherwise).
+    pub uid_rules: u8,
+    /// Explicit padding (Pod must have none): keeps `new_flow_limit` 4-aligned.
+    pub _reserved: [u8; 3],
     /// 每源每秒新流预算（0 = 关闭）。仅作用于 LAN ingress 的缓存未命中
     /// 包，豁免 DNS 与分片；对齐 honk 的 NEW_FLOW_LIMIT_PER_CPU_SECOND。
     pub new_flow_limit: u32,
@@ -180,13 +190,15 @@ impl Param {
         use_redirect_peer: 0,
         src_rules: 0,
         lan_bypass: 0,
+        uid_rules: 0,
+        _reserved: [0; 3],
         new_flow_limit: NEW_FLOW_LIMIT_DEFAULT,
         mark: DEFAULT_STEERING_MARK,
         control_mark: 0,
     };
 }
 
-const _: () = assert!(core::mem::size_of::<Param>() == 32);
+const _: () = assert!(core::mem::size_of::<Param>() == 36);
 
 /// Five-tuple flow key, addresses always stored as 16 bytes
 /// (IPv4 uses the v4-mapped form `::ffff:a.b.c.d`, network byte order).

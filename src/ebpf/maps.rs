@@ -21,6 +21,9 @@ pub struct StaticMaps {
     pub lan_bypass_v4: LpmTrie<MapData, [u8; 4], u8>,
     pub lan_bypass_v6: LpmTrie<MapData, [u8; 16], u8>,
     pub lan_bypass_mac: HashMap<MapData, [u8; 6], u8>,
+    /// socket owner uid -> UID_MODE_* (written once at startup).
+    pub uid_rules: HashMap<MapData, u32, u8>,
+    pub uids_installed: usize,
     /// What is in CGROUP_RULES right now.
     pub cgroups_installed: std::collections::HashMap<u64, u8>,
     /// Capture-time flow records (reply framing); swept by the janitor.
@@ -144,6 +147,15 @@ impl StaticMaps {
         Ok(st)
     }
 
+    /// Write the static uid table (uids do not change at runtime).
+    pub fn set_uids(&mut self, want: &std::collections::HashMap<u32, u8>) -> Result<()> {
+        for (uid, mode) in want {
+            self.uid_rules.insert(*uid, *mode, 0).with_context(|| format!("write uid rule {uid}"))?;
+        }
+        self.uids_installed = want.len();
+        Ok(())
+    }
+
     /// Bring CGROUP_RULES to `want`. Returns (written, removed).
     pub fn sync_cgroups(&mut self, want: &std::collections::HashMap<u64, u8>) -> (usize, usize) {
         let (mut w, mut r) = (0, 0);
@@ -197,6 +209,7 @@ impl StaticMaps {
             "cidr_v6": self.installed.v6.len(),
             "src": self.installed.src_v4.len() + self.installed.src_v6.len(),
             "cgroups": self.cgroups_installed.len(),
+            "uids": self.uids_installed,
         })
     }
 

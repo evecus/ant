@@ -27,7 +27,7 @@ use crate::action::{TC_ACT_OK, TC_ACT_SHOT, TC_ACT_UNSPEC, Verdict};
 use crate::fragment;
 use crate::inbound;
 use crate::maps::{
-    cgroup_mode, datapath_ready, is_control_plane_socket, FLOW_DECISION, FLOW_TRACK, PARAM,
+    cgroup_mode, datapath_ready, uid_mode, is_control_plane_socket, FLOW_DECISION, FLOW_TRACK, PARAM,
 };
 use crate::observability;
 use crate::packet::{dst_is_special, is_vlan_tagged, l3_link_type, parse, Pkt, ETH_HLEN};
@@ -77,10 +77,17 @@ fn do_capture(ctx: &TcContext, from_wan: u8, link: u8) -> Verdict {
     // Per-process policy: only host-originated packets carry a socket (and so
     // a cgroup); forwarded LAN traffic never matches.
     let param = PARAM.load();
-    // forced = 0：无；i + 1：`ebpf.cgroup-proxy` 第 i 组。
+    // forced = 0：无；i + 1：强制出站表第 i 项（cgroup-proxy 在前，user-proxy 在后）。
+    // cgroup 规则更具体，优先；uid 规则作为兜底。
     let mut forced = 0u8;
-    if from_wan == 1 && param.cgroup_rules != 0 {
-        let mode = cgroup_mode(ctx.skb.skb);
+    if from_wan == 1 && (param.cgroup_rules != 0 || param.uid_rules != 0) {
+        let mut mode = 0u8;
+        if param.cgroup_rules != 0 {
+            mode = cgroup_mode(ctx.skb.skb);
+        }
+        if mode == 0 && param.uid_rules != 0 {
+            mode = uid_mode(ctx.skb.skb);
+        }
         if mode == CGROUP_MODE_BYPASS {
             return Ok(TC_ACT_OK);
         }

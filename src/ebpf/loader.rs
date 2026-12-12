@@ -175,6 +175,7 @@ pub fn load_and_attach(
     lan: &[(String, u32)],
     wan: Option<&(String, u32)>,
     cgroup_rules: bool,
+    uid_rules: bool,
     src_rules: bool,
     lan_bypass: bool,
 ) -> Result<Datapath> {
@@ -188,6 +189,8 @@ pub fn load_and_attach(
         default_verdict: crate::ebpf::common::VERDICT_USERSPACE,
         dns_hijack: u8::from(opts.dns_hijack),
         cgroup_rules: u8::from(cgroup_rules),
+        uid_rules: u8::from(uid_rules),
+        _reserved: [0; 3],
         flow_cache: u8::from(opts.flow_cache),
         // sk_lookup hash modulus: must equal the slots listener::create publishes.
         udp_workers: opts.udp_workers,
@@ -278,6 +281,8 @@ pub fn load_and_attach(
     let maps = StaticMaps {
         domain_route: HashMap::try_from(take_map(&mut ebpf, "DOMAIN_ROUTE")?)?,
         cgroup_rules: HashMap::try_from(take_map(&mut ebpf, "CGROUP_RULES")?)?,
+        uid_rules: HashMap::try_from(take_map(&mut ebpf, "UID_RULES")?)?,
+        uids_installed: 0,
         lan_bypass_v4: LpmTrie::try_from(take_map(&mut ebpf, "LAN_BYPASS_V4")?)?,
         lan_bypass_v6: LpmTrie::try_from(take_map(&mut ebpf, "LAN_BYPASS_V6")?)?,
         lan_bypass_mac: HashMap::try_from(take_map(&mut ebpf, "LAN_BYPASS_MAC")?)?,

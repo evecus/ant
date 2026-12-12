@@ -25,6 +25,7 @@
 
 mod cgroup;
 mod common;
+mod uid;
 mod compile;
 mod dns_publish;
 mod links;
@@ -185,6 +186,10 @@ pub(crate) struct Opts {
     pub bypass_cgroup: Vec<String>,
     /// `cgroup-proxy`, in config order: (outbound, cgroup paths).
     pub cgroup_proxy: Vec<(Outbound, Vec<String>)>,
+    /// `bypass-user`: socket owner uids never captured.
+    pub bypass_user: Vec<u32>,
+    /// `user-proxy`, in config order: (outbound, uids).
+    pub user_proxy: Vec<(Outbound, Vec<u32>)>,
     pub lan_bypass_nets: Vec<ipnet::IpNet>,
     pub lan_bypass_macs: Vec<[u8; 6]>,
     pub fakeip_ranges: Vec<ipnet::IpNet>,
@@ -225,6 +230,15 @@ impl Opts {
                 .cgroup_proxy
                 .iter()
                 .map(|(ob, paths)| (Outbound::from_str(ob), paths.clone()))
+                .collect(),
+            // Names were resolved once by Config::validate_ebpf.
+            bypass_user: e.bypass_user.iter().filter_map(|s| s.resolve().ok()).collect(),
+            user_proxy: e
+                .user_proxy
+                .iter()
+                .map(|(ob, specs)| {
+                    (Outbound::from_str(ob), specs.iter().filter_map(|s| s.resolve().ok()).collect())
+                })
                 .collect(),
             // Validated by Config::validate_ebpf.
             lan_bypass_nets: e
@@ -334,12 +348,16 @@ impl EbpfRuntime {
         //    packets untouched) until step 6.
         let forced_paths: Vec<Vec<String>> = opts.cgroup_proxy.iter().map(|(_, p)| p.clone()).collect();
         let cg_rules = cgroup::Rules::new(&opts.bypass_cgroup, &forced_paths);
+        // user-proxy outbounds are numbered after the cgroup-proxy ones.
+        let user_forced: Vec<Vec<u32>> = opts.user_proxy.iter().map(|(_, u)| u.clone()).collect();
+        let uid_table = uid::build(&opts.bypass_user, &user_forced, opts.cgroup_proxy.len());
         let lan_bypass = !opts.lan_bypass_nets.is_empty() || !opts.lan_bypass_macs.is_empty();
         let mut dp = loader::load_and_attach(
             opts,
             &lan,
             wan.as_ref(),
             cg_rules.configured(),
+            !uid_table.is_empty(),
             opts.src_rules,
             lan_bypass,
         )?;
@@ -370,6 +388,13 @@ impl EbpfRuntime {
                 tracing::debug!(cgroup = %path, "ebpf: cgroup not present yet");
             }
         }
+        if !uid_table.is_empty() {
+            m.set_uids(&uid_table)?;
+            tracing::info!(
+                uids = uid_table.len(),
+                "ebpf: uid rules installed (host traffic only; a matching cgroup rule wins)"
+            );
+        }
         let maps = Arc::new(Mutex::new(m));
         if cg_rules.configured() {
             let cm = maps.clone();
@@ -396,7 +421,12 @@ impl EbpfRuntime {
         // Lookup used by the TPROXY handlers to apply `cgroup-proxy`.
         *FORCED.write().unwrap_or_else(|e| e.into_inner()) = Some(Forced {
             maps: maps.clone(),
-            outbounds: opts.cgroup_proxy.iter().map(|(o, _)| o.clone()).collect(),
+            outbounds: opts
+                .cgroup_proxy
+                .iter()
+                .map(|(o, _)| o.clone())
+                .chain(opts.user_proxy.iter().map(|(o, _)| o.clone()))
+                .collect(),
         });
 
         // DNS → DOMAIN_ROUTE. The hook is installed before admission so the
