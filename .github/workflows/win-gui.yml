@@ -1,0 +1,114 @@
+name: Windows Gui ci
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gui
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+
+      - name: Pub get (workspace)
+        run: flutter pub get
+
+      
+
+      - name: Build Windows (Release)
+        run: flutter build windows --release
+        working-directory: apps/desktop
+
+      
+      - name: Download ant kernel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = "${{ vars.ANT_REPO }}"
+          if (-not $repo) { $repo = "evecus/ant" }
+          New-Item -ItemType Directory -Force -Path "bin" | Out-Null
+          $ok = $false
+          try {
+            # 固定 tag = ci
+            gh release download ci --repo $repo --pattern "ant-windows-x64.exe" --dir "bin" --clobber | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "gh release download 退出码 $LASTEXITCODE" }
+            if (Test-Path "bin\ant-windows-x64.exe") {
+              Move-Item "bin\ant-windows-x64.exe" "bin\ant.exe" -Force
+              $ok = $true
+              Write-Host "ant.exe downloaded from $repo (release tag: ci)"
+            }
+          } catch {
+            Write-Warning "从 $repo 的 ci release 下载 ant.exe 失败: $_"
+          }
+          if (-not $ok) {
+            if (Test-Path "bin\ant.exe") {
+              Write-Host "使用仓库内置的 bin\ant.exe"
+            } else {
+              Write-Error "缺少 ant.exe：请检查 $repo 的 ci release 是否含 ant-windows-x86_64.exe，或把 ant.exe 放进 bin/ 后重新运行"
+              exit 1
+            }
+          }
+
+      
+      - name: Download wintun.dll (TUN on Windows)
+        shell: pwsh
+        run: |
+          try {
+            Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "wintun.zip"
+            Expand-Archive -Path "wintun.zip" -DestinationPath "wintun-extracted" -Force
+            $dll = Get-ChildItem "wintun-extracted" -Recurse -Filter "wintun.dll" |
+                   Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1
+            if ($dll) {
+              Copy-Item $dll.FullName "bin\wintun.dll" -Force
+              Write-Host "wintun.dll -> bin\wintun.dll"
+            } else {
+              Write-Warning "wintun.zip 里没找到 amd64/wintun.dll"
+            }
+          } catch {
+            Write-Warning "wintun.dll 下载失败（仅 TUN 模式需要）: $_"
+          }
+
+      
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $required = @(
+            "geosite-private", "geoip-private", "geosite-cn", "geosite-google",
+            "geosite-gfw", "geosite-greatfire", "geosite-fakeipfilter",
+            "geoip-cn", "geoip-facebook", "geoip-fastly", "geoip-google",
+            "geoip-netflix", "geoip-telegram", "geoip-twitter"
+          )
+          foreach ($t in $required) {
+            $f = "apps\desktop\assets\ruleset\ant\$t.ars"
+            if (-not (Test-Path $f)) { Write-Error "缺少规则集 $f"; exit 1 }
+          }
+          Write-Host "规则集校验通过 ($($required.Count) 个 .ars)"
+
+          $dst = "ant-gui-windows-x86_64"
+          Copy-Item "apps/desktop/build/windows/x64/runner/Release" $dst -Recurse
+          # bin/ 单内核（ant.exe + 可选 wintun.dll）
+          Copy-Item -Recurse "bin" "$dst\bin"
+          # 内置 .ars 规则集 → run/rules/ant/（程序合成配置时按绝对路径引用；
+          # assets 里也带一份，程序启动时会兜底释放）
+          New-Item -ItemType Directory -Force -Path "$dst\run\rules\ant" | Out-Null
+          Copy-Item "apps\desktop\assets\ruleset\ant\*.ars" "$dst\run\rules\ant\"
+          Write-Host "run\rules\ant: $((Get-ChildItem "$dst\run\rules\ant").Count) 个 .ars 规则集"
+          Compress-Archive -Path $dst -DestinationPath "ant-gui-windows-x86_64.zip"
+          Get-Item ant-gui-windows-x86_64.zip | Select-Object Name, Length
+
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ci
+          prerelease: true
+          files: ant-gui-windows-x86_64.zip

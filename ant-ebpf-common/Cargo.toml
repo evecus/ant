@@ -1,0 +1,17 @@
+[package]
+name = "ant-ebpf-common"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "Kernel/userspace shared ABI for ant's eBPF datapath (no_std)"
+
+[features]
+default = []
+std = []
+
+[dependencies]
+
+# aya is userspace-only; excluded from BPF target builds (honk's pattern).
+[target.'cfg(not(target_arch = "bpf"))'.dependencies]
+aya = "0.13"

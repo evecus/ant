@@ -1,0 +1,105 @@
+name: ebpf linux arm64
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ant-ebpf/**"
+      - "ant-ebpf-common/**"
+      - "src/**"
+      - "Cargo.toml"
+      - ".github/workflows/ebpf-arm64.yml"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Linux arm64 (aarch64-unknown-linux-musl, fully static) with the eBPF
+  # datapath (`--features ebpf`). Runs on a native arm64 runner: no cross.
+  # The kernel object (ant-ebpf, bpfel-unknown-none) is built first with
+  # nightly + bpf-linker and embedded via include_bytes!.
+  build:
+    name: ant linux-arm64 (ebpf)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install stable + musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      # bpfel-unknown-none has no prebuilt rust-std: build core from source.
+      - name: Install nightly + rust-src (for eBPF)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ant-ebpf
+          key: ebpf-linux-arm64
+
+      # Prebuilt bpf-linker (https://github.com/aya-rs/bpf-linker#installation).
+      - name: Install bpf-linker (prebuilt)
+        run: |
+          set -eux
+          curl -fsSL -o bpf-linker.tar.zst \
+            https://github.com/aya-rs/bpf-linker/releases/latest/download/bpf-linker-aarch64-unknown-linux-musl.tar.zst
+          mkdir -p "$HOME/.local/bin"
+          tar -xpf bpf-linker.tar.zst -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          bpf-linker --version || true
+
+      - name: Build eBPF object
+        working-directory: ant-ebpf
+        run: cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
+
+      - name: Check eBPF object
+        run: |
+          ls -l ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf
+          file ant-ebpf/target/bpfel-unknown-none/release/ant-ebpf || true
+
+      # No --locked: the ebpf feature adds aya / ant-ebpf-common, which the
+      # committed Cargo.lock may not contain yet. Commit the updated lock
+      # file from this job's artifact to make later builds reproducible.
+      - name: Build ant (static musl, ebpf)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static -C link-self-contained=yes"
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo +stable build --release --features ebpf --target aarch64-unknown-linux-musl
+
+      - name: Verify static binary
+        run: |
+          B=target/aarch64-unknown-linux-musl/release/ant
+          file "$B"
+          ldd "$B" 2>&1 | grep -qE "not a dynamic|statically linked" && echo "static ok"
+          "$B" --help | head -n 3
+
+      - name: Collect artifact
+        run: |
+          mkdir -p dist
+          cp target/aarch64-unknown-linux-musl/release/ant dist/ant-linux-arm64-ebpf
+          cp Cargo.lock dist/Cargo.lock
+          (cd dist && sha256sum ant-linux-arm64-ebpf > ant-linux-arm64-ebpf.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ant-linux-arm64-ebpf
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish prerelease (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ebpf-ci
+          prerelease: true
+          files: |
+            dist/ant-linux-arm64-ebpf
+            dist/ant-linux-arm64-ebpf.sha256
