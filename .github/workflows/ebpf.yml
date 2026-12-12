@@ -1,4 +1,4 @@
-name: ebpf ci
+name: build ebpf.o
 
 on:
   #push:
@@ -19,6 +19,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ebpf
 
       - name: Install stable toolchain + android target
         uses: dtolnay/rust-toolchain@stable
