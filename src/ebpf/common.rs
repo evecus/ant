@@ -36,19 +36,29 @@ pub const KEY_UDP4_BASE: u32 = 2;
 pub const KEY_UDP6_BASE: u32 = KEY_UDP4_BASE + UDP_LISTENER_MAX;
 pub const LISTEN_SLOTS: u32 = 2 + 2 * UDP_LISTENER_MAX;
 
-/// 内核判决只有三种（另有 0 = 未命中）。
+/// 内核判决。0 = 未命中。
 ///
-/// DIRECT / BLOCK 在内核里落地；USERSPACE 把流送进 `antns`，由 ant 的
-/// Router 完整重新判决（嗅探、fake-ip、proxy-group 选择都在用户态）。
-/// 内核不记录节点编号：group 切换、订阅更新都不需要碰内核表。
+/// * DIRECT / BLOCK 在内核里落地。
+/// * USERSPACE 把流送进 `antns`，由 ant 的 Router 完整重新判决（嗅探、
+///   fake-ip、DNS 劫持、proxy-group 选择都在用户态）。
+/// * `VERDICT_OUT_BASE + i`：同样送进用户态，并且告诉用户态这条流命中的
+///   IP 规则（含 `MATCH`）指向出站表第 i 项（节点或 proxy-group 的名字，
+///   表由用户态维护，只增不减，编号在运行期间稳定）。用户态在没有域名
+///   （既没有嗅探到，也不是 fake-ip）时直接采用它，不再跑一遍规则匹配；
+///   有域名时仍走完整的 Router，因为靠前的域名规则可能优先于这条 IP 规则。
+///   节点名对应的是名字而不是连接，proxy-group 切换节点不需要碰内核表。
 pub const VERDICT_DIRECT: u8 = 1;
 pub const VERDICT_BLOCK: u8 = 2;
 pub const VERDICT_USERSPACE: u8 = 3;
+/// 第 i 个出站的判决是 `VERDICT_OUT_BASE + i`。
+pub const VERDICT_OUT_BASE: u8 = 4;
+/// 出站表最多容纳的项数（判决是 u8）。
+pub const VERDICT_OUT_MAX: usize = 256 - VERDICT_OUT_BASE as usize;
 
 /// 判决是否把流送进用户态。
 #[inline(always)]
 pub const fn verdict_is_userspace(v: u8) -> bool {
-    v == VERDICT_USERSPACE
+    v == VERDICT_USERSPACE || v >= VERDICT_OUT_BASE
 }
 
 /// CGROUP_RULES 的值：该 cgroup（及其子树）发出的本机流量一律不捕获。
@@ -262,8 +272,9 @@ pub struct TrackEntry {
     /// 0 = flow originated from LAN (reply: restore MACs, TX).
     /// 1 = host-originated (reply: inject into WAN RX with BPF_F_INGRESS).
     pub from_wan: u8,
-    /// 把这条流送进用户态的内核判决（恒为 VERDICT_USERSPACE）。内核用它
-    /// 做 TCP 判决钉扎；用户态不需要读它（Router 会重新判决）。
+    /// 把这条流送进用户态的内核判决（VERDICT_USERSPACE 或
+    /// `VERDICT_OUT_BASE + i`）。内核用它做 TCP 判决钉扎；用户态读它得到
+    /// IP 规则指定的出站（见 `VERDICT_OUT_BASE`）。
     pub verdict: u8,
     /// [方案七] TCP_STATE_*；非 TCP 流恒为 OPEN。占用原来的 pad，ABI 大小不变。
     pub tcp_state: u8,

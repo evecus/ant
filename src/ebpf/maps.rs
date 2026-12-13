@@ -202,6 +202,15 @@ impl StaticMaps {
             .unwrap_or(0)
     }
 
+    /// Kernel verdict recorded for `client -> orig` when it was captured
+    /// (0 = no record). `VERDICT_OUT_BASE + i` names the IP rule's outbound.
+    pub fn verdict_of(&self, client: SocketAddr, orig: SocketAddr, udp: bool) -> u8 {
+        self.flow_track
+            .get(&flow_key(client, orig, udp), 0)
+            .map(|e| e.verdict)
+            .unwrap_or(0)
+    }
+
     /// Sizes of the kernel tables (for the API).
     pub fn table_sizes(&self) -> serde_json::Value {
         serde_json::json!({

@@ -40,6 +40,8 @@ const INBOUND: &str = "ebpf";
 /// Rule label for flows forced through an outbound by `cgroup-proxy` /
 /// `user-proxy`.
 const FORCED_RULE: &str = "FORCED-PROXY";
+/// Rule label for flows routed by an IP rule the kernel already applied.
+const IP_RULE: &str = "IP-RULE";
 /// Idle time of a UDP session before it is torn down.
 const UDP_IDLE: Duration = Duration::from_secs(60);
 /// How long to wait for the client's first bytes when sniffing.
@@ -66,6 +68,30 @@ pub struct Ctx {
 
 /// A flow the kernel assigned to a `cgroup-proxy` / `user-proxy` outbound:
 /// the Router's `block` still wins.
+/// Route a captured flow.
+///
+/// The kernel already applied the IP rules and recorded the outbound it
+/// found (`VERDICT_OUT_BASE + i`). Without a domain (not sniffed, not a
+/// fake-ip) nothing else can change that answer, so it is used as it is and
+/// the Router is not consulted. With a domain, a domain rule listed before
+/// that IP rule could win, so the Router decides in rule order, as before.
+async fn route_flow(
+    ctx: &Ctx,
+    peer: SocketAddr,
+    dest: SocketAddr,
+    udp: bool,
+    sniffed: Option<String>,
+) -> DialTarget {
+    let router = &ctx.router;
+    if sniffed.is_none() && router.domain_for_fakeip(dest.ip()).is_none() {
+        if let Some(o) = super::rule_outbound(peer, dest, udp) {
+            tracing::debug!("{INBOUND} {dest} kernel rule -> {}", o.label());
+            return DialTarget { outbound: o, addr: dest, host: None, rule: IP_RULE.into() };
+        }
+    }
+    apply_forced(peer, dest, udp, target::decide(router, dest, sniffed).await)
+}
+
 fn apply_forced(peer: SocketAddr, dest: SocketAddr, udp: bool, mut t: DialTarget) -> DialTarget {
     if t.outbound != Outbound::Block {
         if let Some(o) = super::forced_outbound(peer, dest, udp) {
@@ -138,7 +164,7 @@ async fn handle_tcp(stream: TcpStream, peer: SocketAddr, ctx: &Ctx) -> Result<()
         }
     }
 
-    let target = apply_forced(peer, dest, false, target::decide(router, dest, domain).await);
+    let target = route_flow(ctx, peer, dest, false, domain).await;
     if target.outbound == Outbound::Block {
         tracing::debug!("{INBOUND} tcp block {dest} ({:?})", target.host);
         return Ok(());
@@ -381,7 +407,7 @@ async fn udp_session(
         return hijack_dns_udp(&raw, peer, dest, first, rx, router).await;
     }
     let is_quic = sniffed.quic;
-    let target = apply_forced(peer, dest, true, target::decide(router, dest, sniffed.domain).await);
+    let target = route_flow(ctx, peer, dest, true, sniffed.domain).await;
     if target.outbound == Outbound::Block {
         tracing::debug!("{INBOUND} udp block {dest} ({:?})", target.host);
         // Swallow the client's datagrams until it gives up.

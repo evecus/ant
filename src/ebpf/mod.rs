@@ -124,6 +124,28 @@ pub fn forced_outbound(client: std::net::SocketAddr, orig: std::net::SocketAddr,
     f.outbounds.get(idx as usize - 1).cloned()
 }
 
+/// Outbound names the kernel's `VERDICT_OUT_BASE + i` verdicts index
+/// (append-only while running; published before the rules that use it).
+static RULE_OUTS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// The outbound an IP rule (or `MATCH`) gave `client -> orig`, as recorded by
+/// the kernel when the flow was captured. `None`: no record, or the verdict
+/// is not an outbound one (the Router decides).
+pub fn rule_outbound(client: std::net::SocketAddr, orig: std::net::SocketAddr, udp: bool) -> Option<Outbound> {
+    use crate::ebpf::common::VERDICT_OUT_BASE;
+    let v = {
+        let g = FORCED.read().unwrap_or_else(|e| e.into_inner());
+        let f = g.as_ref()?;
+        let v = f.maps.lock().unwrap_or_else(|e| e.into_inner()).verdict_of(client, orig, udp);
+        v
+    };
+    if v < VERDICT_OUT_BASE {
+        return None;
+    }
+    let outs = RULE_OUTS.read().unwrap_or_else(|e| e.into_inner());
+    outs.get((v - VERDICT_OUT_BASE) as usize).map(|n| Outbound::Node(n.clone()))
+}
+
 /// Data behind `GET /ebpf` (API).
 struct Status {
     maps: Arc<Mutex<maps::StaticMaps>>,
@@ -505,6 +527,7 @@ impl EbpfRuntime {
             ipv6: opts.ipv6,
             dns_trusted,
             publisher,
+            outs: Mutex::new(Vec::new()),
         };
         let local = compile::local_addresses();
         rc.compile_and_commit(local.clone(), "startup").context("compile route rules into the kernel")?;
@@ -597,6 +620,7 @@ impl EbpfRuntime {
             t.abort();
         }
         *FORCED.write().unwrap_or_else(|e| e.into_inner()) = None;
+        RULE_OUTS.write().unwrap_or_else(|e| e.into_inner()).clear();
         *STATUS.write().unwrap_or_else(|e| e.into_inner()) = None;
         // Stop publishing before the maps go away.
         if let Some(p) = self.publisher.take() {
@@ -634,6 +658,8 @@ struct RuleCompiler {
     dns_trusted: Arc<AtomicBool>,
     /// DNS-derived verdicts to recompute after a rule change.
     publisher: Option<Arc<dns_publish::Publisher>>,
+    /// Outbound table behind the kernel's node verdicts (see `RULE_OUTS`).
+    outs: Mutex<Vec<String>>,
 }
 
 /// How often the host's own addresses are re-read (DHCP / PPPoE renumbering).
@@ -646,7 +672,14 @@ impl RuleCompiler {
         let view = self.router.route_ip_view();
         let seeds = compile::Seeds { fakeip: self.fakeip.clone(), local, ipv6: self.ipv6 };
         let trusted = self.dns_trusted.load(Ordering::SeqCst);
-        let c = compile::compile(&view, &seeds, trusted);
+        let c = {
+            let mut outs = self.outs.lock().unwrap_or_else(|e| e.into_inner());
+            let c = compile::compile_with(&view, &seeds, trusted, &mut outs);
+            // Publish the table before the rules that index it: a flow can
+            // never carry a slot the relay cannot resolve.
+            *RULE_OUTS.write().unwrap_or_else(|e| e.into_inner()) = outs.clone();
+            c
+        };
         let st = self.maps.lock().unwrap_or_else(|e| e.into_inner()).commit(&c)?;
         // Domain verdicts embed IP rules too (match_route(domain, ip)).
         if why != "startup" {
@@ -723,6 +756,7 @@ fn verdict_label(v: u8) -> &'static str {
         crate::ebpf::common::VERDICT_DIRECT => "direct",
         crate::ebpf::common::VERDICT_BLOCK => "block",
         crate::ebpf::common::VERDICT_USERSPACE => "userspace",
+        v if v >= crate::ebpf::common::VERDICT_OUT_BASE => "node",
         _ => "none",
     }
 }

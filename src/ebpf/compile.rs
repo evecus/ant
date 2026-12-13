@@ -19,15 +19,20 @@
 //! | `MATCH` | `0.0.0.0/0`, `::/0` | outbound (see [`default_verdict`]) |
 //! | `DOMAIN*`, domain part of `RULE-SET` | DOMAIN_ROUTE (`dns_publish`) | per answered IP |
 //!
-//! outbound → verdict: `direct` → DIRECT, `block` → BLOCK, any node or group
-//! → USERSPACE (the Router re-decides; group selection stays in userspace).
+//! outbound → verdict: `direct` → DIRECT, `block` → BLOCK, a node or group →
+//! `VERDICT_OUT_BASE + i` (enters userspace; `i` indexes the table of outbound
+//! names, see [`rule_verdict`]). The relay uses it as the route when the flow
+//! has no domain; with a domain the Router still decides in rule order.
+//! Which node a group uses is still resolved at dial time in userspace.
 //!
 //! Pinned seeds go through the same coverage set first, in priority order,
 //! so a user rule can never shadow them: fake-ip beats `bypass-private-ip`
 //! (which contains 198.18.0.0/15), exactly like `Router::match_route_ex`.
 
 use crate::app::router::{Outbound, RouteIpView};
-use crate::ebpf::common::{RouteEntry, VERDICT_BLOCK, VERDICT_DIRECT, VERDICT_USERSPACE};
+use crate::ebpf::common::{
+    RouteEntry, VERDICT_BLOCK, VERDICT_DIRECT, VERDICT_OUT_BASE, VERDICT_OUT_MAX, VERDICT_USERSPACE,
+};
 use ipnet::IpNet;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -86,6 +91,30 @@ pub fn outbound_verdict(o: &Outbound) -> u8 {
         Outbound::Direct => VERDICT_DIRECT,
         Outbound::Block => VERDICT_BLOCK,
         Outbound::Node(_) => VERDICT_USERSPACE,
+    }
+}
+
+/// Verdict written for an IP rule (or `MATCH`) that points at `o`.
+///
+/// Direct / block are kernel verdicts; a node or group becomes
+/// `VERDICT_OUT_BASE + i`, `i` being its slot in `outs` (the append-only table
+/// of outbound names the relay resolves; a name keeps its slot across
+/// recompiles). A full table degrades to plain `VERDICT_USERSPACE`: the Router
+/// then decides, as it always did.
+pub fn rule_verdict(o: &Outbound, outs: &mut Vec<String>) -> u8 {
+    match o {
+        Outbound::Node(name) => {
+            let i = match outs.iter().position(|n| n == name) {
+                Some(i) => i,
+                None if outs.len() < VERDICT_OUT_MAX => {
+                    outs.push(name.clone());
+                    outs.len() - 1
+                }
+                None => return VERDICT_USERSPACE,
+            };
+            VERDICT_OUT_BASE + i as u8
+        }
+        other => outbound_verdict(other),
     }
 }
 
@@ -232,10 +261,17 @@ fn in_zone(zone: &[IpNet], net: u128, plen: u32, v6: bool) -> bool {
     })
 }
 
-fn put_items(b: &mut Builder, view: &RouteIpView, zone: &[IpNet], phase: Phase, ipv6: bool) {
+fn put_items(
+    b: &mut Builder,
+    view: &RouteIpView,
+    zone: &[IpNet],
+    phase: Phase,
+    ipv6: bool,
+    outs: &mut Vec<String>,
+) {
     let mut cidrs = Vec::new();
     for item in &view.items {
-        let e = RouteEntry::new(outbound_verdict(&item.outbound), 0);
+        let e = RouteEntry::new(rule_verdict(&item.outbound, outs), 0);
         for &(lo, hi) in &item.dst_v4 {
             cidrs.clear();
             range_to_cidrs(lo as u128, hi as u128, 32, &mut cidrs);
@@ -273,6 +309,16 @@ fn put_items(b: &mut Builder, view: &RouteIpView, zone: &[IpNet], phase: Phase, 
 }
 
 pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compiled {
+    compile_with(view, seeds, dns_publishes, &mut Vec::new())
+}
+
+/// [`compile`] with the caller's outbound table (`outs`, see [`rule_verdict`]).
+pub fn compile_with(
+    view: &RouteIpView,
+    seeds: &Seeds,
+    dns_publishes: bool,
+    outs: &mut Vec<String>,
+) -> Compiled {
     let mut b = Builder { c4: Cover::new(32), c6: Cover::new(128), out: Compiled::default() };
     let ipv6 = seeds.ipv6;
 
@@ -295,7 +341,7 @@ pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compil
     }
     // 1b. 用户规则中落在可覆盖内网段内的前缀，先于内网直连写入（LPM 下更具体者胜）。
     let zone: Vec<IpNet> = overridable.clone();
-    put_items(&mut b, view, &zone, Phase::Zone, ipv6);
+    put_items(&mut b, view, &zone, Phase::Zone, ipv6, outs);
     for n in &overridable {
         b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
     }
@@ -309,13 +355,19 @@ pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compil
     }
 
     // 2. Rules, in order.
-    put_items(&mut b, view, &zone, Phase::Rest, ipv6);
+    put_items(&mut b, view, &zone, Phase::Rest, ipv6, outs);
 
     // 3. MATCH as the /0 entries (skipped when a user rule already is /0).
     let (default, demoted) = default_verdict(view, dns_publishes);
     b.out.default = default;
     b.out.default_demoted = demoted;
-    let e = RouteEntry::new(default, 0);
+    // MATCH to a node/group is a node verdict too (the flow enters userspace
+    // either way; `default` stays the class used for logs).
+    let fin = match &view.final_outbound {
+        o @ Outbound::Node(_) => rule_verdict(o, outs),
+        _ => default,
+    };
+    let e = RouteEntry::new(fin, 0);
     b.put4(0, 0, e);
     if ipv6 {
         b.put6(0, 0, e);
@@ -351,6 +403,7 @@ pub fn local_addresses() -> Vec<IpNet> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ebpf::common::verdict_is_userspace;
     use crate::app::router::RouteIpItem;
 
     fn item(out: Outbound, v4: &[&str], domain: bool) -> RouteIpItem {
@@ -420,9 +473,9 @@ mod tests {
         );
         let c = compile(&v, &seeds(), false);
         assert_eq!(lpm(&c, "1.2.3.4".parse().unwrap()), VERDICT_DIRECT, "first rule wins");
-        assert_eq!(lpm(&c, "2.2.2.2".parse().unwrap()), VERDICT_USERSPACE, "longer earlier wins");
+        assert!(verdict_is_userspace(lpm(&c, "2.2.2.2".parse().unwrap())), "longer earlier wins");
         assert_eq!(lpm(&c, "2.3.3.3".parse().unwrap()), VERDICT_DIRECT);
-        assert_eq!(lpm(&c, "8.8.8.8".parse().unwrap()), VERDICT_USERSPACE, "MATCH");
+        assert!(verdict_is_userspace(lpm(&c, "8.8.8.8".parse().unwrap())), "MATCH");
         assert_eq!(c.shadowed, 1);
     }
 
@@ -444,11 +497,42 @@ mod tests {
             Outbound::Direct,
         );
         let c = compile(&v, &seeds(), false);
-        assert_eq!(lpm(&c, "10.0.0.5".parse().unwrap()), VERDICT_USERSPACE, "inside 10/8, overridden");
+        assert!(verdict_is_userspace(lpm(&c, "10.0.0.5".parse().unwrap())), "inside 10/8, overridden");
         assert_eq!(lpm(&c, "10.0.1.5".parse().unwrap()), VERDICT_DIRECT, "rest of 10/8 stays direct");
         assert_eq!(lpm(&c, "127.0.0.9".parse().unwrap()), VERDICT_DIRECT, "loopback protected");
         assert_eq!(lpm(&c, "169.254.1.1".parse().unwrap()), VERDICT_DIRECT, "link-local protected");
-        assert_eq!(lpm(&c, "11.0.0.1".parse().unwrap()), VERDICT_USERSPACE);
+        assert!(verdict_is_userspace(lpm(&c, "11.0.0.1".parse().unwrap())));
+    }
+
+    #[test]
+    fn node_rules_carry_a_stable_outbound_slot() {
+        let v = view(
+            vec![
+                item(Outbound::Node("hk".into()), &["1.0.0.0/8"], false),
+                item(Outbound::Node("us".into()), &["2.0.0.0/8"], false),
+                item(Outbound::Node("hk".into()), &["3.0.0.0/8"], false),
+            ],
+            Outbound::Node("auto".into()),
+        );
+        let mut outs = Vec::new();
+        let c = compile_with(&v, &seeds(), false, &mut outs);
+        assert_eq!(outs, vec!["hk", "us", "auto"]);
+        let slot = |ip: &str| lpm(&c, ip.parse().unwrap()) - VERDICT_OUT_BASE;
+        assert_eq!((slot("1.1.1.1"), slot("2.2.2.2"), slot("3.3.3.3"), slot("9.9.9.9")), (0, 1, 0, 2));
+        // a later compile that drops/reorders rules keeps existing slots
+        let v2 = view(vec![item(Outbound::Node("us".into()), &["2.0.0.0/8"], false)], Outbound::Node("new".into()));
+        let c2 = compile_with(&v2, &seeds(), false, &mut outs);
+        assert_eq!(outs, vec!["hk", "us", "auto", "new"]);
+        assert_eq!(lpm(&c2, "2.2.2.2".parse().unwrap()), VERDICT_OUT_BASE + 1);
+    }
+
+    #[test]
+    fn full_outbound_table_falls_back_to_plain_userspace() {
+        let mut outs: Vec<String> = (0..VERDICT_OUT_MAX).map(|i| format!("n{i}")).collect();
+        let v = view(vec![item(Outbound::Node("extra".into()), &["1.0.0.0/8"], false)], Outbound::Direct);
+        let c = compile_with(&v, &seeds(), false, &mut outs);
+        assert_eq!(lpm(&c, "1.1.1.1".parse().unwrap()), VERDICT_USERSPACE);
+        assert_eq!(outs.len(), VERDICT_OUT_MAX);
     }
 
     #[test]
@@ -456,7 +540,7 @@ mod tests {
         let v = view(vec![item(node(), &[], true)], Outbound::Direct);
         let c = compile(&v, &seeds(), false);
         assert!(c.default_demoted);
-        assert_eq!(lpm(&c, "8.8.8.8".parse().unwrap()), VERDICT_USERSPACE);
+        assert_eq!(lpm(&c, "8.8.8.8".parse().unwrap()), VERDICT_USERSPACE, "demoted MATCH is plain userspace");
         // once DNS publishes per-IP verdicts the kernel may apply MATCH itself
         let c = compile(&v, &seeds(), true);
         assert_eq!(lpm(&c, "8.8.8.8".parse().unwrap()), VERDICT_DIRECT);
