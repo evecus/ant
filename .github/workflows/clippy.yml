@@ -21,4 +21,4 @@ jobs:
           key: musl-x86_64-clippy
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --features ebpf --locked -- -D warnings
