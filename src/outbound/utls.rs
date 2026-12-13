@@ -45,7 +45,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
-use tracing::{debug, warn};
+use tracing::debug;
 
 use super::reality::{
     der_read, fill_decrypted_handshake, parse_server_hello, pop_handshake_message, put_u16, put_u24,
@@ -220,7 +220,7 @@ pub async fn connect_utls(
     // 2. 构造并发送 ClientHello（这份字节同时用于 handshake transcript）。
     let client_hello = build_client_hello(server_name, fp, alpn, &randoms)?;
     let record = wrap_plain_record(TLS_RECORD_HANDSHAKE, &client_hello)?;
-    debug!(
+    tracing::trace!(
         fp = ?fingerprint,
         hello_len = client_hello.len(),
         "utls: sending ClientHello"
@@ -324,7 +324,7 @@ pub async fn connect_utls(
     inner.write_all(&finished_record).await?;
     inner.flush().await?;
 
-    debug!(
+    tracing::trace!(
         fp = ?fingerprint,
         cipher_suite = format_args!("0x{:04x}", parsed.cipher_suite),
         "utls: TLS 1.3 handshake complete"
@@ -850,7 +850,7 @@ fn check_server_alpn(body: &[u8], offered: &[String]) {
     if offered.iter().any(|a| a == &selected) {
         debug!("utls: server selected ALPN {selected}");
     } else {
-        warn!("utls: server selected ALPN {selected:?}, offered {offered:?}");
+        tracing::debug!("utls: server selected ALPN {selected:?}, offered {offered:?}");
     }
 }
 

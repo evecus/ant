@@ -184,7 +184,7 @@ impl Publisher {
             }
         }
         if !writes.is_empty() {
-            tracing::info!(changed = writes.len(), "ebpf: DNS-derived verdicts recomputed");
+            tracing::debug!(changed = writes.len(), "ebpf: DNS-derived verdicts recomputed");
         }
         self.apply(&writes, &[], !writes.is_empty());
     }

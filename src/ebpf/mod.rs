@@ -417,7 +417,7 @@ impl EbpfRuntime {
                     .await;
                     if let Ok((w, r)) = res {
                         if w + r > 0 {
-                            tracing::info!(written = w, removed = r, "ebpf: cgroup rules refreshed");
+                            tracing::debug!(written = w, removed = r, "ebpf: cgroup rules refreshed");
                         }
                     }
                 }
@@ -484,7 +484,7 @@ impl EbpfRuntime {
                 }));
             }
         } else if opts.dns_publish {
-            tracing::info!(
+            tracing::warn!(
                 "ebpf: dns-hijack is off, clients may resolve elsewhere; MATCH stays in \
                  userspace while domain rules disagree with it"
             );

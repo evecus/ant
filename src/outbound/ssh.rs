@@ -105,7 +105,7 @@ impl SshOutbound {
             .with_context(|| format!("ssh node `{tag}`"))?;
         let totp = build_totp(cfg.ssh_totp.as_ref()).with_context(|| format!("ssh node `{tag}`"))?;
 
-        tracing::info!("proxy node `{tag}` (ssh) ready (server={server}, port={port})");
+        tracing::debug!("proxy node `{tag}` (ssh) ready (server={server}, port={port})");
         Ok(Self {
             tag,
             server,
@@ -165,7 +165,7 @@ impl SshOutbound {
                     return Ok(());
                 }
                 Ok(_) => debug!(tag = %self.tag, "ssh: publickey auth rejected, trying next"),
-                Err(e) => warn!(tag = %self.tag, err = %e, "ssh: publickey auth error, trying next"),
+                Err(e) => tracing::debug!(tag = %self.tag, err = %e, "ssh: publickey auth error, trying next"),
             }
         }
 
@@ -176,7 +176,7 @@ impl SshOutbound {
                     return Ok(());
                 }
                 Ok(_) => debug!(tag = %self.tag, "ssh: password auth rejected, trying keyboard-interactive"),
-                Err(e) => warn!(tag = %self.tag, err = %e, "ssh: password auth error, trying keyboard-interactive"),
+                Err(e) => tracing::debug!(tag = %self.tag, err = %e, "ssh: password auth error, trying keyboard-interactive"),
             }
         }
 

@@ -466,7 +466,7 @@ async fn connect_stream_up(
                     }
                     header_seen = true;
                     if let Err(e) = check_status(&payload) {
-                        tracing::warn!("xhttp-h3 stream-up rejected: {e}");
+                        tracing::debug!("xhttp-h3 stream-up rejected: {e}");
                         return;
                     }
                 }
@@ -558,7 +558,7 @@ async fn connect_packet_up(
                     )
                     .await
                     {
-                        tracing::warn!("xhttp-h3 packet-up POST {this_seq} error: {e}");
+                        tracing::debug!("xhttp-h3 packet-up POST {this_seq} error: {e}");
                     }
                     drop(_permit);
                 });
@@ -566,7 +566,7 @@ async fn connect_packet_up(
                 last_post = tokio::time::Instant::now();
             }
         }
-        tracing::debug!("xhttp-h3 packet-up: upload channel closed, upload loop exiting");
+        tracing::trace!("xhttp-h3 packet-up: upload channel closed, upload loop exiting");
     });
 
     Ok(H3Writer::Packet { tx })

@@ -199,7 +199,7 @@ async fn main() -> Result<()> {
     }
     let bind = cfg.global.bind_address.clone();
     let ipv6 = cfg.global.ipv6;
-    tracing::info!("bind-address={bind} ipv6={ipv6}");
+    tracing::debug!("bind-address={bind} ipv6={ipv6}");
     // Fail fast (non-zero exit) if any configured port is already occupied.
     app::sockopt::preflight_ports(&cfg).context("listen port check failed")?;
     let cache = if cfg.global.cache {

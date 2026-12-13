@@ -4,7 +4,7 @@
 
 # error | warn | info | debug | trace | off  (`off` disables logging entirely)
 # RUST_LOG, when set, overrides this value.
-log-level: info
+log-level: info   # error | warn | info | debug | trace，各等级含义见 docs/logging.md
 
 # Global persistent cache (redb). Default false.
 # Stores DNS / Fake-IP / select-group state only — rule-providers always use files.

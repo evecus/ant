@@ -77,7 +77,7 @@ pub async fn decide(router: &Router, dest: SocketAddr, sniffed: Option<String>) 
                 .copied();
             match pick {
                 Some(ip) => addr = SocketAddr::new(ip, dest.port()),
-                None => tracing::warn!(
+                None => tracing::debug!(
                     host = h.as_str(),
                     "direct: cannot resolve real address for destination"
                 ),
