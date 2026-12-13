@@ -38,7 +38,7 @@ pub const SRC_CAPACITY: usize = 16384;
 /// Reserved destinations never captured (same list as ip-auto-route / nexa).
 /// 其中 `PROTECTED_*` 永远不可被用户规则覆盖（回环 / 链路本地 / 组播 / 保留，
 /// 抓进来只会形成环路或没有意义）；其余是 `OVERRIDABLE_*`：私有 / CGNAT / ULA
-/// 等内网段，默认直连，`ebpf.private-override: true` 时允许用户的 IP 规则
+/// 等内网段，默认直连，始终允许用户的 IP 规则
 /// （落在这些网段内部的更具体前缀）优先，让内网访问到达用户态。
 pub const PROTECTED_V4: &[&str] =
     &["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4"];
@@ -60,8 +60,6 @@ pub struct Seeds {
     pub fakeip: Vec<IpNet>,
     pub local: Vec<IpNet>,
     pub ipv6: bool,
-    /// 用户 IP 规则可覆盖 `OVERRIDABLE_*` 内网段（见上）。
-    pub override_private: bool,
 }
 
 /// LPM key: (prefix length, network bytes).
@@ -296,7 +294,7 @@ pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compil
         b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
     }
     // 1b. 用户规则中落在可覆盖内网段内的前缀，先于内网直连写入（LPM 下更具体者胜）。
-    let zone: Vec<IpNet> = if seeds.override_private { overridable.clone() } else { Vec::new() };
+    let zone: Vec<IpNet> = overridable.clone();
     put_items(&mut b, view, &zone, Phase::Zone, ipv6);
     for n in &overridable {
         b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
@@ -376,7 +374,7 @@ mod tests {
     }
 
     fn seeds() -> Seeds {
-        Seeds { fakeip: Vec::new(), local: Vec::new(), ipv6: false, override_private: false }
+        Seeds { fakeip: Vec::new(), local: Vec::new(), ipv6: false }
     }
 
     fn node() -> Outbound {
@@ -430,32 +428,27 @@ mod tests {
 
     #[test]
     fn reserved_and_fakeip_cannot_be_overridden() {
-        let v = view(vec![item(node(), &["10.1.0.0/16", "198.18.0.0/16"], false)], Outbound::Direct);
-        let s = Seeds { fakeip: vec!["198.18.0.0/15".parse().unwrap()], local: Vec::new(), ipv6: false, override_private: false };
+        let v = view(vec![item(node(), &["127.1.0.0/16", "198.18.0.0/16"], false)], Outbound::Direct);
+        let s = Seeds { fakeip: vec!["198.18.0.0/15".parse().unwrap()], local: Vec::new(), ipv6: false };
         let c = compile(&v, &s, false);
-        assert_eq!(lpm(&c, "10.1.2.3".parse().unwrap()), VERDICT_DIRECT);
+        assert_eq!(lpm(&c, "127.1.2.3".parse().unwrap()), VERDICT_DIRECT);
         assert_eq!(lpm(&c, "198.18.1.1".parse().unwrap()), VERDICT_USERSPACE);
         let e = c.v4.get(&(15, [198, 18, 0, 0])).unwrap();
         assert!(e.flags & crate::ebpf::common::ROUTE_FLAG_PINNED != 0);
     }
 
     #[test]
-    fn private_override_lets_specific_user_rules_win_but_not_protected() {
+    fn user_rules_override_private_nets_but_not_protected() {
         let v = view(
             vec![item(node(), &["10.0.0.0/24", "127.0.0.0/24", "169.254.1.0/24", "11.0.0.0/24"], false)],
             Outbound::Direct,
         );
-        let mut s = seeds();
-        s.override_private = true;
-        let c = compile(&v, &s, false);
+        let c = compile(&v, &seeds(), false);
         assert_eq!(lpm(&c, "10.0.0.5".parse().unwrap()), VERDICT_USERSPACE, "inside 10/8, overridden");
         assert_eq!(lpm(&c, "10.0.1.5".parse().unwrap()), VERDICT_DIRECT, "rest of 10/8 stays direct");
         assert_eq!(lpm(&c, "127.0.0.9".parse().unwrap()), VERDICT_DIRECT, "loopback protected");
         assert_eq!(lpm(&c, "169.254.1.1".parse().unwrap()), VERDICT_DIRECT, "link-local protected");
         assert_eq!(lpm(&c, "11.0.0.1".parse().unwrap()), VERDICT_USERSPACE);
-        // off → shadowed as before
-        let c = compile(&v, &seeds(), false);
-        assert_eq!(lpm(&c, "10.0.0.5".parse().unwrap()), VERDICT_DIRECT);
     }
 
     #[test]

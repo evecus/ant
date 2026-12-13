@@ -255,12 +255,6 @@ pub struct EbpfConfig {
     /// without a FIN/RST.
     #[serde(default = "default_ebpf_tcp_idle_timeout", rename = "tcp-idle-timeout")]
     pub tcp_idle_timeout: u64,
-    /// 允许 `route:` 里的 IP 规则覆盖内网保留段（10/8、172.16/12、192.168/16、
-    /// 100.64/10、fc00::/7 …）：落在这些网段内部的规则前缀（如
-    /// `IP-CIDR,10.0.0.0/24,xxx`）会进入用户态按规则走，其余内网仍直连。
-    /// 回环 / 链路本地 / 组播 / 本机地址始终直连，不受影响。默认 false。
-    #[serde(default, rename = "private-override")]
-    pub private_override: bool,
     /// cgroup v2 paths whose host-originated traffic is never captured.
     /// A bare name `foo` means `system.slice/foo.service`.
     #[serde(default, rename = "bypass-cgroup")]
@@ -359,7 +353,6 @@ impl Default for EbpfConfig {
             steering_mark: default_ebpf_steering_mark(),
             new_flow_limit: 0,
             tcp_idle_timeout: default_ebpf_tcp_idle_timeout(),
-            private_override: false,
             bypass_cgroup: Vec::new(),
             dns_warmup: default_ebpf_dns_warmup(),
             lan_bypass_ip: Vec::new(),
