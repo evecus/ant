@@ -36,21 +36,15 @@ pub const CIDR_CAPACITY: usize = 65536;
 pub const SRC_CAPACITY: usize = 16384;
 
 /// Reserved destinations never captured (same list as ip-auto-route / nexa).
-pub const RESERVED_V4: &[&str] = &[
-    "0.0.0.0/8",
-    "10.0.0.0/8",
-    "127.0.0.0/8",
-    "100.64.0.0/10",
-    "169.254.0.0/16",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "224.0.0.0/4",
-    "240.0.0.0/4",
-];
-pub const RESERVED_V6: &[&str] = &[
-    "::/128",
-    "::1/128",
-    "::ffff:0:0/96",
+/// 其中 `PROTECTED_*` 永远不可被用户规则覆盖（回环 / 链路本地 / 组播 / 保留，
+/// 抓进来只会形成环路或没有意义）；其余是 `OVERRIDABLE_*`：私有 / CGNAT / ULA
+/// 等内网段，默认直连，`ebpf.private-override: true` 时允许用户的 IP 规则
+/// （落在这些网段内部的更具体前缀）优先，让内网访问到达用户态。
+pub const PROTECTED_V4: &[&str] =
+    &["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4"];
+pub const OVERRIDABLE_V4: &[&str] = &["10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16"];
+pub const PROTECTED_V6: &[&str] = &["::/128", "::1/128", "::ffff:0:0/96", "fe80::/10", "ff00::/8"];
+pub const OVERRIDABLE_V6: &[&str] = &[
     "100::/64",
     "64:ff9b::/96",
     "2001::/32",
@@ -59,8 +53,6 @@ pub const RESERVED_V6: &[&str] = &[
     "2001:db8::/32",
     "2002::/16",
     "fc00::/7",
-    "fe80::/10",
-    "ff00::/8",
 ];
 
 /// Inputs that do not come from the Router.
@@ -68,6 +60,8 @@ pub struct Seeds {
     pub fakeip: Vec<IpNet>,
     pub local: Vec<IpNet>,
     pub ipv6: bool,
+    /// 用户 IP 规则可覆盖 `OVERRIDABLE_*` 内网段（见上）。
+    pub override_private: bool,
 }
 
 /// LPM key: (prefix length, network bytes).
@@ -220,6 +214,66 @@ impl Builder {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    /// 只写落在 `zone` 内的前缀。
+    Zone,
+    /// 写其余前缀（`zone` 为空时即全部），并登记 SRC 规则。
+    Rest,
+}
+
+fn in_zone(zone: &[IpNet], net: u128, plen: u32, v6: bool) -> bool {
+    zone.iter().any(|z| match z {
+        IpNet::V4(z) if !v6 => {
+            plen >= z.prefix_len() as u32 && z.contains(&std::net::Ipv4Addr::from(net as u32))
+        }
+        IpNet::V6(z) if v6 => {
+            plen >= z.prefix_len() as u32 && z.contains(&std::net::Ipv6Addr::from(net))
+        }
+        _ => false,
+    })
+}
+
+fn put_items(b: &mut Builder, view: &RouteIpView, zone: &[IpNet], phase: Phase, ipv6: bool) {
+    let mut cidrs = Vec::new();
+    for item in &view.items {
+        let e = RouteEntry::new(outbound_verdict(&item.outbound), 0);
+        for &(lo, hi) in &item.dst_v4 {
+            cidrs.clear();
+            range_to_cidrs(lo as u128, hi as u128, 32, &mut cidrs);
+            for &(net, plen) in &cidrs {
+                if in_zone(zone, net, plen, false) == (phase == Phase::Zone) {
+                    b.put4(net, plen, e);
+                }
+            }
+        }
+        if ipv6 {
+            for &(lo, hi) in &item.dst_v6 {
+                cidrs.clear();
+                range_to_cidrs(lo, hi, 128, &mut cidrs);
+                for &(net, plen) in &cidrs {
+                    if in_zone(zone, net, plen, true) == (phase == Phase::Zone) {
+                        b.put6(net, plen, e);
+                    }
+                }
+            }
+        }
+        if phase == Phase::Rest {
+            for n in &item.src {
+                match n.trunc() {
+                    IpNet::V4(n) => {
+                        b.out.src_v4.insert((n.prefix_len() as u32, n.network().octets()));
+                    }
+                    IpNet::V6(n) if ipv6 => {
+                        b.out.src_v6.insert((n.prefix_len() as u32, n.network().octets()));
+                    }
+                    IpNet::V6(_) => {}
+                }
+            }
+        }
+    }
+}
+
 pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compiled {
     let mut b = Builder { c4: Cover::new(32), c6: Cover::new(128), out: Compiled::default() };
     let ipv6 = seeds.ipv6;
@@ -231,10 +285,21 @@ pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compil
     for n in &seeds.local {
         b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
     }
-    let reserved_v6: &[&str] = if ipv6 { RESERVED_V6 } else { &[] };
-    for c in RESERVED_V4.iter().chain(reserved_v6) {
-        let n: IpNet = c.parse().expect("builtin CIDR");
-        b.put_net(&n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
+    let parse = |l: &[&str]| -> Vec<IpNet> { l.iter().map(|c| c.parse().expect("builtin CIDR")).collect() };
+    let mut protected = parse(PROTECTED_V4);
+    let mut overridable = parse(OVERRIDABLE_V4);
+    if ipv6 {
+        protected.extend(parse(PROTECTED_V6));
+        overridable.extend(parse(OVERRIDABLE_V6));
+    }
+    for n in &protected {
+        b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
+    }
+    // 1b. 用户规则中落在可覆盖内网段内的前缀，先于内网直连写入（LPM 下更具体者胜）。
+    let zone: Vec<IpNet> = if seeds.override_private { overridable.clone() } else { Vec::new() };
+    put_items(&mut b, view, &zone, Phase::Zone, ipv6);
+    for n in &overridable {
+        b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
     }
     for n in &view.private_nets {
         b.put_net(n, RouteEntry::pinned(VERDICT_DIRECT), ipv6);
@@ -246,37 +311,7 @@ pub fn compile(view: &RouteIpView, seeds: &Seeds, dns_publishes: bool) -> Compil
     }
 
     // 2. Rules, in order.
-    let mut cidrs = Vec::new();
-    for item in &view.items {
-        let e = RouteEntry::new(outbound_verdict(&item.outbound), 0);
-        for &(lo, hi) in &item.dst_v4 {
-            cidrs.clear();
-            range_to_cidrs(lo as u128, hi as u128, 32, &mut cidrs);
-            for &(net, plen) in &cidrs {
-                b.put4(net, plen, e);
-            }
-        }
-        if ipv6 {
-            for &(lo, hi) in &item.dst_v6 {
-                cidrs.clear();
-                range_to_cidrs(lo, hi, 128, &mut cidrs);
-                for &(net, plen) in &cidrs {
-                    b.put6(net, plen, e);
-                }
-            }
-        }
-        for n in &item.src {
-            match n.trunc() {
-                IpNet::V4(n) => {
-                    b.out.src_v4.insert((n.prefix_len() as u32, n.network().octets()));
-                }
-                IpNet::V6(n) if ipv6 => {
-                    b.out.src_v6.insert((n.prefix_len() as u32, n.network().octets()));
-                }
-                IpNet::V6(_) => {}
-            }
-        }
-    }
+    put_items(&mut b, view, &zone, Phase::Rest, ipv6);
 
     // 3. MATCH as the /0 entries (skipped when a user rule already is /0).
     let (default, demoted) = default_verdict(view, dns_publishes);
@@ -341,7 +376,7 @@ mod tests {
     }
 
     fn seeds() -> Seeds {
-        Seeds { fakeip: Vec::new(), local: Vec::new(), ipv6: false }
+        Seeds { fakeip: Vec::new(), local: Vec::new(), ipv6: false, override_private: false }
     }
 
     fn node() -> Outbound {
@@ -396,12 +431,31 @@ mod tests {
     #[test]
     fn reserved_and_fakeip_cannot_be_overridden() {
         let v = view(vec![item(node(), &["10.1.0.0/16", "198.18.0.0/16"], false)], Outbound::Direct);
-        let s = Seeds { fakeip: vec!["198.18.0.0/15".parse().unwrap()], local: Vec::new(), ipv6: false };
+        let s = Seeds { fakeip: vec!["198.18.0.0/15".parse().unwrap()], local: Vec::new(), ipv6: false, override_private: false };
         let c = compile(&v, &s, false);
         assert_eq!(lpm(&c, "10.1.2.3".parse().unwrap()), VERDICT_DIRECT);
         assert_eq!(lpm(&c, "198.18.1.1".parse().unwrap()), VERDICT_USERSPACE);
         let e = c.v4.get(&(15, [198, 18, 0, 0])).unwrap();
         assert!(e.flags & crate::ebpf::common::ROUTE_FLAG_PINNED != 0);
+    }
+
+    #[test]
+    fn private_override_lets_specific_user_rules_win_but_not_protected() {
+        let v = view(
+            vec![item(node(), &["10.0.0.0/24", "127.0.0.0/24", "169.254.1.0/24", "11.0.0.0/24"], false)],
+            Outbound::Direct,
+        );
+        let mut s = seeds();
+        s.override_private = true;
+        let c = compile(&v, &s, false);
+        assert_eq!(lpm(&c, "10.0.0.5".parse().unwrap()), VERDICT_USERSPACE, "inside 10/8, overridden");
+        assert_eq!(lpm(&c, "10.0.1.5".parse().unwrap()), VERDICT_DIRECT, "rest of 10/8 stays direct");
+        assert_eq!(lpm(&c, "127.0.0.9".parse().unwrap()), VERDICT_DIRECT, "loopback protected");
+        assert_eq!(lpm(&c, "169.254.1.1".parse().unwrap()), VERDICT_DIRECT, "link-local protected");
+        assert_eq!(lpm(&c, "11.0.0.1".parse().unwrap()), VERDICT_USERSPACE);
+        // off → shadowed as before
+        let c = compile(&v, &seeds(), false);
+        assert_eq!(lpm(&c, "10.0.0.5".parse().unwrap()), VERDICT_DIRECT);
     }
 
     #[test]

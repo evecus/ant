@@ -702,6 +702,7 @@ route:
 #   steering-mark: 0x2027    # must differ from top-level `mark` (auto 255 when unset)
 #   new-flow-limit: 0        # new flows per LAN source per second, 0 = unlimited
 #   tcp-idle-timeout: 7200   # close a relayed TCP connection with no traffic for N seconds (0 = never)
+#   private-override: false  # true = route IP rules inside 10/8, 192.168/16 ... reach userspace (loopback/link-local/multicast/own addrs stay direct)
 #   dns-warmup: 600          # seconds before MATCH may land in the kernel against domain rules
 #   bypass-cgroup:           # host processes never captured (cgroup v2)
 #     - sshd                 # = system.slice/sshd.service

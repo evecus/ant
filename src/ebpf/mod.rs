@@ -187,6 +187,7 @@ pub(crate) struct Opts {
     pub new_flow_limit: u32,
     /// A TCP relay with no traffic for this long is closed (zero = never).
     pub tcp_idle: Duration,
+    pub private_override: bool,
     pub bypass_cgroup: Vec<String>,
     /// `cgroup-proxy`, in config order: (outbound, cgroup paths).
     pub cgroup_proxy: Vec<(Outbound, Vec<String>)>,
@@ -230,6 +231,7 @@ impl Opts {
             control_mark: cfg.global.mark,
             new_flow_limit: e.new_flow_limit,
             tcp_idle: Duration::from_secs(e.tcp_idle_timeout),
+            private_override: e.private_override,
             bypass_cgroup: e.bypass_cgroup.clone(),
             cgroup_proxy: e
                 .cgroup_proxy
@@ -503,6 +505,7 @@ impl EbpfRuntime {
             maps: maps.clone(),
             fakeip: opts.fakeip_ranges.clone(),
             ipv6: opts.ipv6,
+            override_private: opts.private_override,
             dns_trusted,
             publisher,
         };
@@ -630,6 +633,7 @@ struct RuleCompiler {
     maps: Arc<Mutex<maps::StaticMaps>>,
     fakeip: Vec<ipnet::IpNet>,
     ipv6: bool,
+    override_private: bool,
     /// Clients' DNS goes through ant and the warm-up is over.
     dns_trusted: Arc<AtomicBool>,
     /// DNS-derived verdicts to recompute after a rule change.
@@ -644,7 +648,7 @@ const RULES_DEBOUNCE: Duration = Duration::from_secs(1);
 impl RuleCompiler {
     fn compile_and_commit(&self, local: Vec<ipnet::IpNet>, why: &str) -> Result<()> {
         let view = self.router.route_ip_view();
-        let seeds = compile::Seeds { fakeip: self.fakeip.clone(), local, ipv6: self.ipv6 };
+        let seeds = compile::Seeds { fakeip: self.fakeip.clone(), local, ipv6: self.ipv6, override_private: self.override_private };
         let trusted = self.dns_trusted.load(Ordering::SeqCst);
         let c = compile::compile(&view, &seeds, trusted);
         let st = self.maps.lock().unwrap_or_else(|e| e.into_inner()).commit(&c)?;
