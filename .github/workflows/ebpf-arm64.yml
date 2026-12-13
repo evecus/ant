@@ -20,12 +20,6 @@ jobs:
         with:
           targets: aarch64-unknown-linux-musl
 
-      # bpfel-unknown-none has no prebuilt rust-std: build core from source.
-      - name: Install nightly + rust-src (for eBPF)
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rust-src, llvm-tools
-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |

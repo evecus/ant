@@ -1,4 +1,4 @@
-name: Android ebpf ci
+name: ebpf andriod arm64
 
 on:
   #push:
