@@ -1,4 +1,4 @@
-name: build ebpf.o
+name: ebpf.o build
 
 on:
   workflow_dispatch:
