@@ -16,7 +16,7 @@ mod inbound;
 #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
 mod ebpf;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-mod ip_auto_route;
+mod firewall;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows", target_os = "macos"))]
 mod tun;
 mod outbound;
@@ -168,9 +168,9 @@ async fn main() -> Result<()> {
 
     // GID loop prevention must run BEFORE any outbound / provider / DNS /
     // inbound sockets are created — skgid is fixed at socket creation time.
-    // Cgroup placement and nft/iptables rules stay in ip_auto_route::apply later.
+    // Cgroup placement and nft/iptables rules stay in firewall::apply later.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    ip_auto_route::early_prepare(&cfg).context("ip-auto-route early_prepare")?;
+    firewall::early_prepare(&cfg).context("auto-route early_prepare")?;
 
     // Resolve SO_MARK (Linux) / route mark bookkeeping. On macOS SO_MARK is a
     // no-op but the value is still stored for logging consistency.
@@ -420,7 +420,7 @@ async fn main() -> Result<()> {
 
     // eBPF datapath (Linux/Android): TC capture + antns transparent listeners.
     // Started after the other inbounds so ports are already claimed, and
-    // before ip-auto-route (the two are mutually exclusive by validation).
+    // before auto-route (the two are mutually exclusive by validation).
     let ebpf_rt = if cfg.ebpf.enable {
         Some(start_ebpf(&cfg, router.clone(), outbounds.clone()).await?)
     } else {
@@ -436,11 +436,11 @@ async fn main() -> Result<()> {
     // System-wide transparent proxy (Linux/Android): nft/iptables + policy routing.
     // On failure: cleanup partial state and abort startup.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let _ip_auto_route_guard = if cfg.ip_auto_route.enable {
+    let _auto_route_guard = if cfg.auto_route.enable {
         Some(
-            ip_auto_route::apply(&cfg)
+            firewall::apply(&cfg)
                 .await
-                .context("ip-auto-route apply failed")?,
+                .context("auto-route apply failed")?,
         )
     } else {
         None
@@ -449,7 +449,7 @@ async fn main() -> Result<()> {
     tracing::info!("ant ready");
     // Graceful shutdown: abort tasks so TUN RouteGuard/RedirectGuard Drop runs
     // and cleans ip rule / nftables (same responsibility as sing-tun Close).
-    // `_ip_auto_route_guard` Drop also runs on scope exit.
+    // `_auto_route_guard` Drop also runs on scope exit.
     let aborts: Vec<_> = handles.iter().map(|h| h.abort_handle()).collect();
     // With only the eBPF datapath running there is no task to join: wait for
     // a signal instead of returning immediately.

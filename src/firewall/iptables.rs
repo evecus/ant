@@ -137,17 +137,17 @@ pub fn apply(p: &Params) -> Result<()> {
     let tproxy_target4 = tproxy && caps.supports_target("iptables", "TPROXY", "--on-port");
     let tproxy_target6 = tproxy && caps.supports_target("ip6tables", "TPROXY", "--on-port");
     if mark_dependent && !mark4 {
-        warn!("ip-auto-route: iptables MARK target unavailable; IPv4 hijack disabled");
+        warn!("auto-route: iptables MARK target unavailable; IPv4 hijack disabled");
     }
     if mark_dependent && p.ipv6 && !mark6 {
-        warn!("ip-auto-route: ip6tables MARK target unavailable; IPv6 hijack disabled");
+        warn!("auto-route: ip6tables MARK target unavailable; IPv6 hijack disabled");
     }
     if redir && p.ipv6 && !redirect6 {
-        warn!("ip-auto-route: ip6tables REDIRECT --to-ports unavailable; IPv6 redirect disabled");
+        warn!("auto-route: ip6tables REDIRECT --to-ports unavailable; IPv6 redirect disabled");
     }
     if tproxy && p.tproxy_port > 0 && !tproxy_target4 && !tproxy_target6 {
         warn!(
-            "ip-auto-route: no xt_TPROXY support; LAN tproxy falls back to MARK + policy routing"
+            "auto-route: no xt_TPROXY support; LAN tproxy falls back to MARK + policy routing"
         );
     }
 
@@ -595,7 +595,7 @@ pub fn apply(p: &Params) -> Result<()> {
         }
     }
 
-    info!("ip-auto-route: iptables applied (nexa-style fallback)");
+    info!("auto-route: iptables applied (nexa-style fallback)");
     Ok(())
 }
 
@@ -627,7 +627,7 @@ fn build_bypass(w: &W, caps: &Caps, target: (&str, &str), p: &Params, scope: Sco
                 } else {
                     warn!(
                         bin = w.bin,
-                        "ip-auto-route: `-m cgroup` is unavailable, loop prevention falls back to mark"
+                        "auto-route: `-m cgroup` is unavailable, loop prevention falls back to mark"
                     );
                 }
             }
@@ -650,7 +650,7 @@ fn build_bypass(w: &W, caps: &Caps, target: (&str, &str), p: &Params, scope: Sco
                 } else {
                     warn!(
                         bin = w.bin,
-                        "ip-auto-route: `-m owner --gid-owner` is unavailable, loop prevention falls back to mark"
+                        "auto-route: `-m owner --gid-owner` is unavailable, loop prevention falls back to mark"
                     );
                 }
             }

@@ -18,10 +18,10 @@ pub struct Config {
     pub tun: TunConfig,
     /// Linux system-wide transparent proxy: nft/iptables + policy routing.
     /// Mutually exclusive with `tun.auto-route` / `tun.auto-redirect`.
-    #[serde(default, rename = "ip-auto-route")]
-    pub ip_auto_route: IpAutoRouteConfig,
+    #[serde(default, rename = "auto-route")]
+    pub auto_route: AutoRouteConfig,
     /// Linux eBPF transparent proxy (TC + sk_lookup, ported from silk).
-    /// Mutually exclusive with `ip-auto-route` / `tun.auto-route` /
+    /// Mutually exclusive with `auto-route` / `tun.auto-route` /
     /// `tun.auto-redirect`. Needs a build with `--features ebpf`.
     #[serde(default)]
     pub ebpf: EbpfConfig,
@@ -436,18 +436,18 @@ where
     })
 }
 
-/// Linux/Android system-wide transparent proxy control plane (`ip-auto-route:`).
+/// Linux/Android system-wide transparent proxy control plane (`auto-route:`).
 ///
 /// Deploys nftables (preferred) or iptables + policy routing via rtnetlink.
 /// Mutually exclusive with `tun.auto-route` / `tun.auto-redirect`.
 /// Related base configs (redir/tproxy ports, tun, dns) must be present when
 /// the corresponding mode/feature is enabled.
 ///
-/// Fields are consumed only by the Linux-only `ip_auto_route` module; the
+/// Fields are consumed only by the Linux-only `auto_route` module; the
 /// `cfg_attr` keeps non-Linux builds from reporting them as dead code.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
-pub struct IpAutoRouteConfig {
+pub struct AutoRouteConfig {
     /// Master switch. Default false.
     #[serde(default)]
     pub enable: bool,
@@ -505,7 +505,7 @@ pub struct IpAutoRouteConfig {
     #[serde(default, rename = "bypass-type")]
     pub bypass_type: Option<String>,
     /// Target GID for `bypass-type: gid` only. When set, ant calls `setgid`
-    /// (not `setgroups`) in `ip_auto_route::early_prepare` before any network
+    /// (not `setgroups`) in `firewall::early_prepare` before any network
     /// sockets are created (requires CAP_SETGID). Must be non-zero: matching
     /// GID 0 would bypass the proxy for every process in the root group.
     /// When omitted, the current egid is used (also required to be non-zero).
@@ -521,7 +521,7 @@ pub struct IpAutoRouteConfig {
     pub cgroup_id: Option<String>,
 }
 
-impl Default for IpAutoRouteConfig {
+impl Default for AutoRouteConfig {
     fn default() -> Self {
         Self {
             enable: false,
@@ -2645,28 +2645,28 @@ impl Config {
             check(&self.dns.fakeip_filter, "fakeip-filter")?;
         }
 
-        // ── ip-auto-route ──────────────────────────────────────────────
-        self.validate_ip_auto_route()?;
+        // ── auto-route ──────────────────────────────────────────────
+        self.validate_auto_route()?;
         // ── ebpf ───────────────────────────────────────────────────────
         self.validate_ebpf()?;
 
         Ok(())
     }
 
-    /// Validate `ip-auto-route:` against mutual exclusion and required base configs.
+    /// Validate `auto-route:` against mutual exclusion and required base configs.
     ///
     /// `&mut self` because it may auto-assign `global.mark` (loop prevention).
     // 非 Linux/Android 上首个块直接 bail!，末尾的 `Ok(())` 不可达（clippy -D warnings）。
     #[allow(unreachable_code)]
-    fn validate_ip_auto_route(&mut self) -> Result<()> {
-        let iar = &self.ip_auto_route;
+    fn validate_auto_route(&mut self) -> Result<()> {
+        let iar = &self.auto_route;
         if !iar.enable {
             return Ok(());
         }
 
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
-            bail!("ip-auto-route is only supported on Linux and Android");
+            bail!("auto-route is only supported on Linux and Android");
         }
 
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2674,23 +2674,23 @@ impl Config {
             // Mutual exclusion with TUN auto-route / auto-redirect.
             if self.tun.auto_route {
                 bail!(
-                    "ip-auto-route.enable is mutually exclusive with tun.auto-route; disable one of them"
+                    "auto-route.enable is mutually exclusive with tun.auto-route; disable one of them"
                 );
             }
             if self.tun.auto_redirect {
                 bail!(
-                    "ip-auto-route.enable is mutually exclusive with tun.auto-redirect; disable one of them"
+                    "auto-route.enable is mutually exclusive with tun.auto-redirect; disable one of them"
                 );
             }
             // External TUN fd (Android VpnService / sing-tun FileDescriptor):
             // the OS already owns addresses + routing, and `tun::run_tun`
-            // force-disables tun.auto-route in that mode. ip-auto-route would
+            // force-disables tun.auto-route in that mode. auto-route would
             // install a second, conflicting control plane (fwmark rules,
             // catch-all into our own table) — reject explicitly instead of
             // letting the two diverge.
             if self.tun.enable && self.tun.is_external_fd() {
                 bail!(
-                    "ip-auto-route.enable is mutually exclusive with an external TUN \
+                    "auto-route.enable is mutually exclusive with an external TUN \
                      file-descriptor (tun.file-descriptor / ANT_TUN_FD); the OS/VpnService \
                      owns routing in that mode"
                 );
@@ -2711,7 +2711,7 @@ impl Config {
 
             if tcp.is_none() && udp.is_none() {
                 bail!(
-                    "ip-auto-route.enable=true requires at least one of tcp-mode / udp-mode \
+                    "auto-route.enable=true requires at least one of tcp-mode / udp-mode \
                      (redir|tproxy|tun for TCP; tproxy|tun for UDP)"
                 );
             }
@@ -2720,7 +2720,7 @@ impl Config {
                 match m.as_str() {
                     "redir" | "tproxy" | "tun" => {}
                     other => bail!(
-                        "ip-auto-route.tcp-mode `{other}` is invalid; expected redir|tproxy|tun"
+                        "auto-route.tcp-mode `{other}` is invalid; expected redir|tproxy|tun"
                     ),
                 }
             }
@@ -2728,10 +2728,10 @@ impl Config {
                 match m.as_str() {
                     "tproxy" | "tun" => {}
                     "redir" => bail!(
-                        "ip-auto-route.udp-mode `redir` is not supported; use tproxy or tun"
+                        "auto-route.udp-mode `redir` is not supported; use tproxy or tun"
                     ),
                     other => bail!(
-                        "ip-auto-route.udp-mode `{other}` is invalid; expected tproxy|tun"
+                        "auto-route.udp-mode `{other}` is invalid; expected tproxy|tun"
                     ),
                 }
             }
@@ -2745,7 +2745,7 @@ impl Config {
                 match self.global.redir_port {
                     Some(p) if p > 0 => {}
                     _ => bail!(
-                        "ip-auto-route.tcp-mode=redir requires a non-zero top-level `redir-port`"
+                        "auto-route.tcp-mode=redir requires a non-zero top-level `redir-port`"
                     ),
                 }
             }
@@ -2753,21 +2753,21 @@ impl Config {
                 match self.global.tproxy_port {
                     Some(p) if p > 0 => {}
                     _ => bail!(
-                        "ip-auto-route tcp/udp-mode=tproxy requires a non-zero top-level `tproxy-port`"
+                        "auto-route tcp/udp-mode=tproxy requires a non-zero top-level `tproxy-port`"
                     ),
                 }
             }
             if needs_tun && !self.tun.enable {
-                bail!("ip-auto-route mode=tun requires tun.enable=true");
+                bail!("auto-route mode=tun requires tun.enable=true");
             }
 
             if iar.dns_hijack_to_port {
                 if !self.dns.enable {
-                    bail!("ip-auto-route.dns-hijack-to-port requires dns.enable=true");
+                    bail!("auto-route.dns-hijack-to-port requires dns.enable=true");
                 }
                 if self.dns.listen_port() == 0 {
                     bail!(
-                        "ip-auto-route.dns-hijack-to-port requires a non-zero dns.port \
+                        "auto-route.dns-hijack-to-port requires a non-zero dns.port \
                          (DNS must listen on a real port)"
                     );
                 }
@@ -2775,11 +2775,11 @@ impl Config {
 
             if iar.fakeip_ping_hijack {
                 if !self.dns.enable {
-                    bail!("ip-auto-route.fakeip-ping-hijack requires dns.enable=true");
+                    bail!("auto-route.fakeip-ping-hijack requires dns.enable=true");
                 }
                 if self.dns.mode != "fakeip" {
                     bail!(
-                        "ip-auto-route.fakeip-ping-hijack requires dns.mode=fakeip"
+                        "auto-route.fakeip-ping-hijack requires dns.mode=fakeip"
                     );
                 }
                 let has_range = self
@@ -2796,7 +2796,7 @@ impl Config {
                         .unwrap_or(false);
                 if !has_range {
                     bail!(
-                        "ip-auto-route.fakeip-ping-hijack requires dns.fakeip-range \
+                        "auto-route.fakeip-ping-hijack requires dns.fakeip-range \
                          and/or dns.fakeip6-range"
                     );
                 }
@@ -2810,7 +2810,7 @@ impl Config {
                         .all(|s| s.trim().is_empty()))
             {
                 bail!(
-                    "ip-auto-route.lan-proxy=true requires a non-empty lan-interface list                      (to avoid hijacking the wrong NIC)"
+                    "auto-route.lan-proxy=true requires a non-empty lan-interface list                      (to avoid hijacking the wrong NIC)"
                 );
             }
 
@@ -2821,13 +2821,13 @@ impl Config {
             match bypass_ty.as_deref() {
                 None | Some("") | Some("cgroup") | Some("gid") | Some("mark") => {}
                 Some(other) => bail!(
-                    "ip-auto-route.bypass-type `{other}` is invalid; expected cgroup|gid|mark"
+                    "auto-route.bypass-type `{other}` is invalid; expected cgroup|gid|mark"
                 ),
             }
             // primary-gid is only meaningful with bypass-type: gid.
             if iar.primary_gid.is_some() && bypass_ty.as_deref() != Some("gid") {
                 bail!(
-                    "ip-auto-route.primary-gid is set but bypass-type is not `gid` \
+                    "auto-route.primary-gid is set but bypass-type is not `gid` \
                      (got {:?}); remove primary-gid or set bypass-type: gid",
                     iar.bypass_type.as_deref().unwrap_or("<omitted>")
                 );
@@ -2835,7 +2835,7 @@ impl Config {
             if bypass_ty.as_deref() == Some("gid") {
                 if let Some(0) = iar.primary_gid {
                     bail!(
-                        "ip-auto-route.primary-gid must be non-zero when bypass-type: gid \
+                        "auto-route.primary-gid must be non-zero when bypass-type: gid \
                          (GID 0 would bypass the proxy for every process in the root group)"
                     );
                 }
@@ -2848,7 +2848,7 @@ impl Config {
             // value always reaches `app::sockopt::set_fwmark`.
             if self.global.mark == 0 {
                 self.global.mark = 255;
-                tracing::info!("ip-auto-route: top-level `mark` not set, using 255");
+                tracing::info!("auto-route: top-level `mark` not set, using 255");
             }
 
             // The SO_MARK must never alias the hijack fwmark: `ip rule fwmark
@@ -2856,14 +2856,14 @@ impl Config {
             // its own traffic into lo/TUN → tproxy → ant → loop. nexa avoids
             // this by construction (its core carries no fwmark); ant shares
             // `mark` with TUN auto-route, so we have to check.
-            let mask = crate::ip_auto_route::FW_MASK;
+            let mask = crate::firewall::FW_MASK;
             for fw in [
-                crate::ip_auto_route::TPROXY_FWMARK,
-                crate::ip_auto_route::TUN_FWMARK,
+                crate::firewall::TPROXY_FWMARK,
+                crate::firewall::TUN_FWMARK,
             ] {
                 if self.global.mark & mask == fw & mask {
                     bail!(
-                        "top-level `mark` 0x{:x} collides with the ip-auto-route hijack fwmark \
+                        "top-level `mark` 0x{:x} collides with the auto-route hijack fwmark \
                          0x{:x}/0x{:x} (ant's own traffic would be routed back into itself); \
                          choose a different `mark`",
                         self.global.mark,
@@ -2889,8 +2889,8 @@ impl Config {
         if !cfg!(any(target_os = "linux", target_os = "android")) {
             bail!("ebpf is only supported on Linux and Android");
         }
-        if self.ip_auto_route.enable {
-            bail!("ebpf.enable is mutually exclusive with ip-auto-route.enable; disable one of them");
+        if self.auto_route.enable {
+            bail!("ebpf.enable is mutually exclusive with auto-route.enable; disable one of them");
         }
         if self.tun.auto_route {
             bail!("ebpf.enable is mutually exclusive with tun.auto-route; disable one of them");
@@ -2997,7 +2997,7 @@ impl Config {
         }
 
         // ant's own sockets carry `mark` (SO_MARK); the kernel passes skbs
-        // whose mark equals it. Auto-assign like ip-auto-route / TUN do.
+        // whose mark equals it. Auto-assign like auto-route / TUN do.
         if self.global.mark == 0 {
             self.global.mark = 255;
             tracing::info!("ebpf: top-level `mark` not set, using 255");
@@ -3534,10 +3534,10 @@ rules:
         }
     }
 
-    // ── ip-auto-route validation ─────────────────────────────────
+    // ── auto-route validation ─────────────────────────────────
 
     fn iar_base(extra: &str) -> String {
-        // Minimal valid proxy stack + optional ip-auto-route block.
+        // Minimal valid proxy stack + optional auto-route block.
         // Do not use `\` line-continuations for indented YAML: Rust strips
         // leading whitespace after `\`, which would un-indent keys under
         // `dns:` and leave an empty dns block (enable defaults to true).
@@ -3562,12 +3562,12 @@ rules:
     #[test]
     fn iar_disabled_ok() {
         let cfg = parse(&iar_base("")).unwrap();
-        assert!(!cfg.ip_auto_route.enable);
+        assert!(!cfg.auto_route.enable);
     }
 
     #[test]
     fn iar_enable_without_modes_fails() {
-        let yaml = iar_base("ip-auto-route:\n  enable: true\n");
+        let yaml = iar_base("auto-route:\n  enable: true\n");
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(
             err.contains("tcp-mode") || err.contains("udp-mode"),
@@ -3578,7 +3578,7 @@ rules:
     #[test]
     fn iar_invalid_tcp_mode_fails() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: foo\n",
+            "auto-route:\n  enable: true\n  tcp-mode: foo\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("tcp-mode"), "{err}");
@@ -3587,7 +3587,7 @@ rules:
     #[test]
     fn iar_udp_redir_rejected() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  udp-mode: redir\n",
+            "auto-route:\n  enable: true\n  udp-mode: redir\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("udp-mode") && err.contains("redir"), "{err}");
@@ -3598,7 +3598,7 @@ rules:
         let yaml = format!(
             "mixed-port: 7898\n\
              dns:\n  enable: false\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: redir\n\
+             auto-route:\n  enable: true\n  tcp-mode: redir\n\
              {}{}",
             two_nodes(),
             rules_and_routes("direct")
@@ -3612,7 +3612,7 @@ rules:
         let yaml = format!(
             "mixed-port: 7898\n\
              dns:\n  enable: false\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: tproxy\n\
+             auto-route:\n  enable: true\n  tcp-mode: tproxy\n\
              {}{}",
             two_nodes(),
             rules_and_routes("direct")
@@ -3624,7 +3624,7 @@ rules:
     #[test]
     fn iar_tun_requires_tun_enable() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: tun\n",
+            "auto-route:\n  enable: true\n  tcp-mode: tun\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("tun.enable"), "{err}");
@@ -3635,7 +3635,7 @@ rules:
         // tun.address is optional now — defaults apply at runtime.
         let yaml = iar_base(
             "tun:\n  enable: true\n  address: []\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: tun\n",
+             auto-route:\n  enable: true\n  tcp-mode: tun\n",
         );
         assert!(parse(&yaml).is_ok());
     }
@@ -3644,7 +3644,7 @@ rules:
     fn iar_mutex_auto_route() {
         let yaml = iar_base(
             "tun:\n  enable: true\n  auto-route: true\n  address: [\"198.18.0.1/30\"]\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: redir\n",
+             auto-route:\n  enable: true\n  tcp-mode: redir\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("auto-route"), "{err}");
@@ -3654,7 +3654,7 @@ rules:
     fn iar_mutex_auto_redirect() {
         let yaml = iar_base(
             "tun:\n  enable: true\n  auto-redirect: true\n  auto-route: true\n  address: [\"198.18.0.1/30\"]\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: redir\n",
+             auto-route:\n  enable: true\n  tcp-mode: redir\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(
@@ -3666,7 +3666,7 @@ rules:
     #[test]
     fn iar_lan_proxy_requires_interface() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  lan-proxy: true\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  lan-proxy: true\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("lan-interface"), "{err}");
@@ -3675,7 +3675,7 @@ rules:
     #[test]
     fn iar_dns_hijack_requires_dns() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  dns-hijack-to-port: true\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  dns-hijack-to-port: true\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(err.contains("dns.enable") || err.contains("dns"), "{err}");
@@ -3687,7 +3687,7 @@ rules:
             "mixed-port: 7898\n\
              redir-port: 7892\n\
              dns:\n  enable: true\n  default-nameserver: \"223.5.5.5:53\"\n  rule-follow-route: false\n  nameserver: \"udp://223.5.5.5:53\"\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  dns-hijack-to-port: true\n\
+             auto-route:\n  enable: true\n  tcp-mode: redir\n  dns-hijack-to-port: true\n\
              {}{}",
             two_nodes(),
             rules_and_routes("direct")
@@ -3702,7 +3702,7 @@ rules:
             "mixed-port: 7898\n\
              redir-port: 7892\n\
              dns:\n  enable: true\n  port: 5353\n  mode: redir-host\n  default-nameserver: \"223.5.5.5:53\"\n  rule-follow-route: false\n  nameserver: \"udp://223.5.5.5:53\"\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  fakeip-ping-hijack: true\n\
+             auto-route:\n  enable: true\n  tcp-mode: redir\n  fakeip-ping-hijack: true\n\
              {}{}",
             two_nodes(),
             rules_and_routes("direct")
@@ -3714,7 +3714,7 @@ rules:
     #[test]
     #[cfg(target_os = "linux")]
     fn iar_mark_auto_assigned() {
-        let yaml = iar_base("ip-auto-route:\n  enable: true\n  tcp-mode: redir\n");
+        let yaml = iar_base("auto-route:\n  enable: true\n  tcp-mode: redir\n");
         let cfg = parse(&yaml).unwrap();
         // Loop prevention needs a non-zero mark shared with SO_MARK.
         assert_eq!(cfg.global.mark, 255);
@@ -3723,48 +3723,48 @@ rules:
     #[test]
     fn iar_valid_redir_ok() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  lan-proxy: true\n  lan-interface: [eth0]\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  lan-proxy: true\n  lan-interface: [eth0]\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert!(cfg.ip_auto_route.enable);
-        assert_eq!(cfg.ip_auto_route.tcp_mode.as_deref(), Some("redir"));
-        assert_eq!(cfg.ip_auto_route.lan_interface, vec!["eth0".to_string()]);
+        assert!(cfg.auto_route.enable);
+        assert_eq!(cfg.auto_route.tcp_mode.as_deref(), Some("redir"));
+        assert_eq!(cfg.auto_route.lan_interface, vec!["eth0".to_string()]);
     }
 
     #[test]
     fn iar_valid_tproxy_ok() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: tproxy\n  udp-mode: tproxy\n",
+            "auto-route:\n  enable: true\n  tcp-mode: tproxy\n  udp-mode: tproxy\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.ip_auto_route.udp_mode.as_deref(), Some("tproxy"));
+        assert_eq!(cfg.auto_route.udp_mode.as_deref(), Some("tproxy"));
     }
 
     #[test]
     fn iar_valid_tun_ok() {
         let yaml = iar_base(
             "tun:\n  enable: true\n  address: [\"198.18.0.1/30\"]\n  auto-route: false\n  auto-redirect: false\n\
-             ip-auto-route:\n  enable: true\n  tcp-mode: tun\n  udp-mode: tun\n",
+             auto-route:\n  enable: true\n  tcp-mode: tun\n  udp-mode: tun\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.ip_auto_route.tcp_mode.as_deref(), Some("tun"));
+        assert_eq!(cfg.auto_route.tcp_mode.as_deref(), Some("tun"));
         assert!(cfg.tun.enable);
     }
 
     #[test]
     fn iar_bypass_type_gid_ok() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n  primary-gid: 2333\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n  primary-gid: 2333\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.ip_auto_route.bypass_type.as_deref(), Some("gid"));
-        assert_eq!(cfg.ip_auto_route.primary_gid, Some(2333));
+        assert_eq!(cfg.auto_route.bypass_type.as_deref(), Some("gid"));
+        assert_eq!(cfg.auto_route.primary_gid, Some(2333));
     }
 
     #[test]
     fn iar_bypass_type_invalid_rejected() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: foo\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: foo\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(
@@ -3776,7 +3776,7 @@ rules:
     #[test]
     fn iar_primary_gid_without_gid_type_rejected() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: mark\n  primary-gid: 2333\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: mark\n  primary-gid: 2333\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(
@@ -3788,7 +3788,7 @@ rules:
     #[test]
     fn iar_primary_gid_zero_rejected() {
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n  primary-gid: 0\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n  primary-gid: 0\n",
         );
         let err = parse(&yaml).unwrap_err().to_string();
         assert!(
@@ -3801,11 +3801,11 @@ rules:
     fn iar_bypass_type_gid_without_primary_gid_ok() {
         // Allowed at config load; early_prepare will refuse if egid is 0.
         let yaml = iar_base(
-            "ip-auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n",
+            "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.ip_auto_route.bypass_type.as_deref(), Some("gid"));
-        assert_eq!(cfg.ip_auto_route.primary_gid, None);
+        assert_eq!(cfg.auto_route.bypass_type.as_deref(), Some("gid"));
+        assert_eq!(cfg.auto_route.primary_gid, None);
     }
 
     #[test]
@@ -3984,9 +3984,9 @@ rules:
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn ebpf_mutex_ip_auto_route() {
+    fn ebpf_mutex_auto_route() {
         let yaml = iar_base(
-            "ebpf:\n  enable: true\nip-auto-route:\n  enable: true\n  tcp-mode: redir\n",
+            "ebpf:\n  enable: true\nauto-route:\n  enable: true\n  tcp-mode: redir\n",
         );
         let err = format!("{:#}", parse(&yaml).unwrap_err());
         assert!(err.contains("mutually exclusive"), "got: {err}");

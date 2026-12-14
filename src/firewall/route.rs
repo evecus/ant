@@ -24,7 +24,7 @@ pub async fn install(p: &Params) -> Result<()> {
     // TUN device is created by the TUN inbound, which may not have come up yet.
     if p.needs_tun() && !wait_for_tun(&p.tun_device, TUN_TIMEOUT) {
         anyhow::bail!(
-            "ip-auto-route: TUN device `{}` did not come up within {}s",
+            "auto-route: TUN device `{}` did not come up within {}s",
             p.tun_device,
             TUN_TIMEOUT
         );
@@ -41,7 +41,7 @@ pub async fn install(p: &Params) -> Result<()> {
             table = p.tproxy_table,
             pref = p.tproxy_pref,
             mark = format!("0x{:x}/0x{:x}", p.tproxy_fwmark, p.tproxy_fwmask),
-            "ip-auto-route: tproxy policy routing installed (rtnetlink)"
+            "auto-route: tproxy policy routing installed (rtnetlink)"
         );
     }
     if p.needs_tun() {
@@ -53,7 +53,7 @@ pub async fn install(p: &Params) -> Result<()> {
             pref = p.tun_pref,
             mark = format!("0x{:x}/0x{:x}", p.tun_fwmark, p.tun_fwmask),
             device = %p.tun_device,
-            "ip-auto-route: tun policy routing installed (rtnetlink)"
+            "auto-route: tun policy routing installed (rtnetlink)"
         );
     }
 
@@ -119,17 +119,17 @@ fn install_dummy(p: &Params) {
         .output();
     match out {
         Ok(o) if o.status.success() => {
-            info!(device = %dev, range = %range, "ip-auto-route: fake-ip6 dummy route installed");
+            info!(device = %dev, range = %range, "auto-route: fake-ip6 dummy route installed");
         }
         Ok(o) => {
             warn!(
                 err = %String::from_utf8_lossy(&o.stderr).trim(),
                 device = %dev,
                 range = %range,
-                "ip-auto-route: fake-ip6 dummy route failed"
+                "auto-route: fake-ip6 dummy route failed"
             );
         }
-        Err(e) => warn!(err = %e, "ip-auto-route: ip command failed for dummy route"),
+        Err(e) => warn!(err = %e, "auto-route: ip command failed for dummy route"),
     }
 }
 
@@ -244,7 +244,7 @@ async fn add_fwmark_rule(
         Err(e) => {
             let s = e.to_string();
             if s.contains("exists") || s.contains("File exists") || s.contains("EEXIST") {
-                warn!(%s, pref, table, "ip-auto-route: rule exists, ok");
+                warn!(%s, pref, table, "auto-route: rule exists, ok");
                 Ok(())
             } else {
                 Err(anyhow::anyhow!("{e}"))

@@ -1,4 +1,4 @@
-//! Linux system-wide transparent proxy control plane (`ip-auto-route`).
+//! Linux system-wide transparent proxy control plane (`auto-route`).
 //!
 //! Rule semantics are aligned with **nexa** (`internal/nfttemplate/tmpl.go` +
 //! `internal/netmanager/{netmanager,iptables}.go`):
@@ -47,7 +47,7 @@ mod sysctl;
 /// Comment tag used for every rule ant installs (iptables `-m comment`,
 /// nft `comment "…"` in the host fw4/filter table). Mirrors nexa's `nexa` tag.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) const COMMENT: &str = "ant-ip-auto-route";
+pub(crate) const COMMENT: &str = "ant-auto-route";
 
 /// Reserved IPv4 destinations that are never hijacked (nexa `proxy.reserved_ip`).
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -202,8 +202,8 @@ pub enum UdpMode {
 impl Params {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn from_config(cfg: &Config) -> Result<Self> {
-        let iar = &cfg.ip_auto_route;
-        // `mark` is guaranteed non-zero by Config::validate_ip_auto_route.
+        let iar = &cfg.auto_route;
+        // `mark` is guaranteed non-zero by Config::validate_auto_route.
         let mark = cfg.global.mark;
         let tcp_mode =
             iar.tcp_mode
@@ -255,7 +255,7 @@ impl Params {
             Some("gid") => Some(BypassType::Gid),
             Some("mark") => Some(BypassType::Mark),
             Some(other) => anyhow::bail!(
-                "ip-auto-route.bypass-type `{other}` is invalid; expected cgroup|gid|mark"
+                "auto-route.bypass-type `{other}` is invalid; expected cgroup|gid|mark"
             ),
         };
         let version = cgroup::detect();
@@ -264,7 +264,7 @@ impl Params {
             Some(BypassType::Gid) => BypassType::Gid,
             Some(BypassType::Cgroup) if version == cgroup::Version::None => {
                 tracing::warn!(
-                    "ip-auto-route: bypass-type=cgroup requested, but no writable cgroup \
+                    "auto-route: bypass-type=cgroup requested, but no writable cgroup \
                      mount was found; falling back to bypass-type=mark"
                 );
                 BypassType::Mark
@@ -272,7 +272,7 @@ impl Params {
             Some(BypassType::Cgroup) => BypassType::Cgroup,
             None if version == cgroup::Version::None => {
                 tracing::warn!(
-                    "ip-auto-route: cgroup unavailable, using mark for loop prevention"
+                    "auto-route: cgroup unavailable, using mark for loop prevention"
                 );
                 BypassType::Mark
             }
@@ -396,7 +396,7 @@ fn fix_primary_gid(primary_gid: Option<u32>) -> Result<u32> {
     let target = primary_gid.unwrap_or(current);
     if target == 0 {
         anyhow::bail!(
-            "ip-auto-route.bypass-type=gid requires a non-zero GID \
+            "auto-route.bypass-type=gid requires a non-zero GID \
              (current egid is 0 and primary-gid is unset or 0). \
              Matching skgid/gid-owner 0 would bypass the proxy for \
              every process in the root group, not only ant. \
@@ -425,7 +425,7 @@ fn fix_primary_gid(primary_gid: Option<u32>) -> Result<u32> {
         tracing::info!(
             from = current,
             to = target,
-            "ip-auto-route: setgid for GID loop prevention"
+            "auto-route: setgid for GID loop prevention"
         );
         return Ok(after);
     }
@@ -439,23 +439,23 @@ fn fix_primary_gid(primary_gid: Option<u32>) -> Result<u32> {
 /// stays in [`apply`] because it does not rewrite existing socket
 /// credentials the same way.
 ///
-/// No-op when `ip-auto-route` is disabled or bypass-type is not `gid`.
+/// No-op when `auto-route` is disabled or bypass-type is not `gid`.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn early_prepare(cfg: &Config) -> Result<()> {
-    if !cfg.ip_auto_route.enable {
+    if !cfg.auto_route.enable {
         return Ok(());
     }
     let requested = cfg
-        .ip_auto_route
+        .auto_route
         .bypass_type
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase());
     match requested.as_deref() {
         Some("gid") => {
-            let gid = fix_primary_gid(cfg.ip_auto_route.primary_gid)?;
+            let gid = fix_primary_gid(cfg.auto_route.primary_gid)?;
             tracing::info!(
                 gid,
-                "ip-auto-route: early GID fixed for loop prevention (before sockets)"
+                "auto-route: early GID fixed for loop prevention (before sockets)"
             );
             Ok(())
         }
@@ -474,12 +474,12 @@ pub struct Guard {
     inner: Option<Params>,
 }
 
-/// Apply ip-auto-route. On failure, cleans partial state and returns Err.
+/// Apply auto-route. On failure, cleans partial state and returns Err.
 pub async fn apply(cfg: &Config) -> Result<Guard> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
         let _ = cfg;
-        anyhow::bail!("ip-auto-route is only supported on Linux and Android");
+        anyhow::bail!("auto-route is only supported on Linux and Android");
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -503,7 +503,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
                 Err(e) => {
                     tracing::warn!(
                         error = %e,
-                        "ip-auto-route: could not join cgroup, falling back to mark bypass"
+                        "auto-route: could not join cgroup, falling back to mark bypass"
                     );
                     params.bypass_type = BypassType::Mark;
                 }
@@ -512,7 +512,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
             let gid = unsafe { libc::getegid() } as u32;
             if gid == 0 {
                 tracing::warn!(
-                    "ip-auto-route: bypass-type=gid but egid is still 0 at apply \
+                    "auto-route: bypass-type=gid but egid is still 0 at apply \
                      time (early_prepare missing or failed?); falling back to mark \
                      to avoid bypassing every root-group process"
                 );
@@ -521,7 +521,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
                 params.primary_gid = gid;
                 tracing::info!(
                     gid,
-                    "ip-auto-route: using current egid for GID loop prevention"
+                    "auto-route: using current egid for GID loop prevention"
                 );
             }
         }
@@ -536,7 +536,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
             tun_fwmark = format!("0x{:x}/0x{:x}", params.tun_fwmark, params.tun_fwmask),
             router = params.router_proxy,
             lan = params.lan_proxy,
-            "ip-auto-route: applying"
+            "auto-route: applying"
         );
 
         // 1. bridge-nf compatibility (nexa proxy.init:170-185).
@@ -545,12 +545,12 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
         // 2. Policy routing: TUN wait + fake-ip6 dummy + ip rule/route.
         if let Err(e) = route::install(&params).await {
             cleanup_all(&params);
-            return Err(e.context("ip-auto-route: policy routing"));
+            return Err(e.context("auto-route: policy routing"));
         }
 
         // 3. Traffic hijack: nftables (preferred) or iptables.
         let backend = backend::detect();
-        tracing::info!(?backend, "ip-auto-route: firewall backend");
+        tracing::info!(?backend, "auto-route: firewall backend");
         let mut used_nft = false;
         let fw =
             match backend {
@@ -562,7 +562,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
                     Err(e) => {
                         tracing::warn!(
                             error = %e,
-                            "ip-auto-route: nftables apply failed, trying iptables fallback"
+                            "auto-route: nftables apply failed, trying iptables fallback"
                         );
                         nft::cleanup();
                         match iptables::apply(&params) {
@@ -580,7 +580,7 @@ pub async fn apply(cfg: &Config) -> Result<Guard> {
 
         if let Err(e) = fw {
             cleanup_all(&params);
-            return Err(e.context("ip-auto-route: firewall rules"));
+            return Err(e.context("auto-route: firewall rules"));
         }
 
         // 4. Host-firewall TUN passthrough (nexa firewall_include.sh). The
@@ -613,7 +613,7 @@ impl Drop for Guard {
         let Some(params) = self.inner.take() else {
             return;
         };
-        tracing::info!("ip-auto-route: cleanup on drop");
+        tracing::info!("auto-route: cleanup on drop");
         cleanup_all(&params);
     }
 }

@@ -12,7 +12,7 @@ log-level: info   # error | warn | info | debug | trace，各等级含义见 doc
 # cache-file: cache.db
 # mark: 255
 #   SO_MARK for ant's own outbound sockets (anti-loop). Required and non-zero
-#   when ip-auto-route is enabled: the transparent-proxy rules reuse it as the
+#   when auto-route is enabled: the transparent-proxy rules reuse it as the
 #   fwmark bypass so proxied traffic is not hijacked again.
 #
 # Top-level IPv6 switch (default true). Controls dual-stack for all inbounds + DNS:
@@ -608,7 +608,7 @@ route:
   - MATCH,PROXY
 
 # ---------------------------------------------------------------------------
-# ip-auto-route — Linux system-wide transparent proxy (nft preferred, iptables
+# auto-route — Linux system-wide transparent proxy (nft preferred, iptables
 # fallback) + policy routing. Mutually exclusive with tun.auto-route /
 # tun.auto-redirect. Related base configs must be present for each mode:
 #   tcp-mode: redir   → redir-port
@@ -650,7 +650,7 @@ route:
 #   tproxy local     = mark only + policy route to lo, then tproxy on iif lo
 #   tun local        = mark only + policy route to the TUN device
 # ---------------------------------------------------------------------------
-# ip-auto-route:
+# auto-route:
 #   enable: true
 #   ipv6: true
 #   dns-hijack-to-port: true
@@ -687,7 +687,7 @@ route:
 # TC hooks steer traffic in the kernel: reserved / local destinations never
 # reach ant; everything else enters the `antns` namespace and is routed by
 # `route:` exactly like the TPROXY inbound. No tproxy-port / nft / iptables
-# needed. Mutually exclusive with ip-auto-route and tun.auto-route/redirect.
+# needed. Mutually exclusive with auto-route and tun.auto-route/redirect.
 # See docs/ebpf.md.
 # ---------------------------------------------------------------------------
 # ebpf:

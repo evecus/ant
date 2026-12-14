@@ -106,7 +106,7 @@ pub fn enter(name: &str, classid: &str) -> anyhow::Result<Placement> {
                 warn!(
                     err = %e,
                     dir = %dir.display(),
-                    "ip-auto-route: cannot create cgroup dir, writing into `services` instead"
+                    "auto-route: cannot create cgroup dir, writing into `services` instead"
                 );
                 // nexa fallback: keep the process under `services` itself.
                 let path = "/sys/fs/cgroup/services/cgroup.procs";
@@ -124,7 +124,7 @@ pub fn enter(name: &str, classid: &str) -> anyhow::Result<Placement> {
             info!(
                 path = %dir.display(),
                 pid = %pid,
-                "ip-auto-route: core process placed into cgroup (loop prevention)"
+                "auto-route: core process placed into cgroup (loop prevention)"
             );
             Ok(Placement {
                 path: format!("services/{name}"),
@@ -138,7 +138,7 @@ pub fn enter(name: &str, classid: &str) -> anyhow::Result<Placement> {
                 .map_err(|e| anyhow::anyhow!("mkdir {} ({e})", dir.display()))?;
             if !classid.is_empty() {
                 if let Err(e) = fs::write(dir.join("net_cls.classid"), classid) {
-                    warn!(err = %e, "ip-auto-route: net_cls.classid write failed");
+                    warn!(err = %e, "auto-route: net_cls.classid write failed");
                 }
             }
             let path = dir.join("cgroup.procs");
@@ -147,7 +147,7 @@ pub fn enter(name: &str, classid: &str) -> anyhow::Result<Placement> {
             info!(
                 path = %dir.display(),
                 pid = %pid,
-                "ip-auto-route: core process placed into cgroup (loop prevention)"
+                "auto-route: core process placed into cgroup (loop prevention)"
             );
             Ok(Placement {
                 path: name.to_string(),

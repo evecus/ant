@@ -28,7 +28,7 @@ use std::io::Write;
 use std::process::Command;
 use tracing::info;
 
-const TABLE: &str = "ant-ip-auto-route";
+const TABLE: &str = "ant-auto-route";
 
 /// Which hook family the bypass prefix is generated for: local sockets can be
 /// matched on uid/gid/cgroup, forwarded traffic cannot.
@@ -44,7 +44,7 @@ pub fn apply(p: &Params) -> Result<()> {
     run_nft(&script).with_context(|| format!("nft apply:\n{script}"))?;
     info!(
         table = TABLE,
-        "ip-auto-route: nftables applied (nexa-style)"
+        "auto-route: nftables applied (nexa-style)"
     );
     Ok(())
 }

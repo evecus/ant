@@ -70,7 +70,7 @@ pub fn prepare(p: &Params) {
             continue;
         }
         sysctl_set(key, "0");
-        info!(key, "ip-auto-route: temporarily disabled (bridge + tproxy)");
+        info!(key, "auto-route: temporarily disabled (bridge + tproxy)");
     }
 }
 
@@ -87,7 +87,7 @@ pub fn restore() {
         if flag.exists() {
             let _ = fs::remove_file(&flag);
             sysctl_set(key, "1");
-            info!(key, "ip-auto-route: restored");
+            info!(key, "auto-route: restored");
         }
     }
 }

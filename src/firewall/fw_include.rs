@@ -30,7 +30,7 @@ fn detect_table() -> Option<&'static str> {
         return Some("filter");
     }
     warn!(
-        "ip-auto-route: no `inet fw4`/`inet filter` table found; skipping TUN firewall passthrough"
+        "auto-route: no `inet fw4`/`inet filter` table found; skipping TUN firewall passthrough"
     );
     None
 }
@@ -55,7 +55,7 @@ pub fn apply(p: &Params) {
             ])
             .output();
     }
-    info!(table, device = %dev, "ip-auto-route: TUN firewall passthrough installed");
+    info!(table, device = %dev, "auto-route: TUN firewall passthrough installed");
 }
 
 /// Delete every rule carrying our comment from `fw4`/`filter` input+forward.

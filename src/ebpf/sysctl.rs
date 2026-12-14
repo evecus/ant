@@ -1,7 +1,7 @@
 //! Host sysctls changed by the eBPF datapath, restored on shutdown.
 //!
 //! silk wrote them and never looked back; ant restores the original values
-//! (same contract as `ip_auto_route::sysctl`). Keys are given as path
+//! (same contract as `firewall::sysctl`). Keys are given as path
 //! components so interface names containing dots (`eth0.2`) stay intact.
 
 use std::sync::Mutex;

@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub const CIDR_CAPACITY: usize = 65536;
 pub const SRC_CAPACITY: usize = 16384;
 
-/// Reserved destinations never captured (same list as ip-auto-route / nexa).
+/// Reserved destinations never captured (same list as auto-route / nexa).
 /// 其中 `PROTECTED_*` 永远不可被用户规则覆盖（回环 / 链路本地 / 组播 / 保留，
 /// 抓进来只会形成环路或没有意义）；其余是 `OVERRIDABLE_*`：私有 / CGNAT / ULA
 /// 等内网段，默认直连，始终允许用户的 IP 规则
