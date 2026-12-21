@@ -11,7 +11,7 @@ name = "ant"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["wireguard"]
 wireguard = ["dep:boringtun", "dep:smoltcp"]
 ssh       = ["dep:russh", "dep:dirs", "dep:totp-rs"]
 tailscale = ["dep:tailscale"]
