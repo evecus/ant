@@ -585,24 +585,6 @@ impl RuleSet {
         }
     }
 
-    /// Merged inclusive IPv4 ranges (for compiling into the eBPF LPM tables).
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn ipv4_ranges(&self) -> &[(u32, u32)] {
-        &self.ipv4.ranges
-    }
-
-    /// Merged inclusive IPv6 ranges.
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn ipv6_ranges(&self) -> &[(u128, u128)] {
-        &self.ipv6.ranges
-    }
-
-    /// Any domain matcher present (exact / suffix / keyword / regex)?
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn has_domain_rules(&self) -> bool {
-        self.has_domain_matchers
-    }
-
     /// Drop all IPv6 CIDR ranges (used when top-level `ipv6: false`).
     pub fn drop_ipv6(&mut self) {
         self.ipv6 = IpRanges { ranges: Vec::new() };

@@ -16,10 +16,6 @@ wireguard = ["dep:boringtun", "dep:smoltcp"]
 ssh       = ["dep:russh", "dep:dirs", "dep:totp-rs"]
 tailscale = ["dep:tailscale"]
 jemalloc = ["dep:tikv-jemallocator"]
-# eBPF transparent proxy (Linux/Android, kernel >= 6.6). Needs the kernel
-# object built first:
-#   cd ant-ebpf && cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
-ebpf = ["dep:aya"]
 
 [dependencies]
 tikv-jemallocator = { version = "0.6", optional = true }
@@ -115,20 +111,9 @@ libc = "0.2"
 nftables = "0.6"
 rtnetlink = { package = "rtnetlink-android", version = "0.16.1" }
 netlink-packet-route = "0.22"
-aya = { version = "0.13", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-
-# ant-ebpf targets bpfel-unknown-none and is built on its own (see the `ebpf`
-# feature); its prebuilt object is embedded from src/ebpf/ant-ebpf.o and the
-# shared ABI lives in src/ebpf/common.rs (+ a synced copy in ant-ebpf/src/common.rs).
-# Default builds only touch the
-# root package, so Windows/macOS never compile aya.
-[workspace]
-members = ["."]
-default-members = ["."]
-exclude = ["ant-ebpf"]
 
 [profile.release]
 lto = true
@@ -139,4 +124,3 @@ opt-level = 2
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1.35", features = ["test-util"] }

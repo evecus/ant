@@ -213,7 +213,7 @@ impl Hysteria2Outbound {
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                tracing::debug!("hysteria2 connect failed: {msg}");
+                tracing::warn!("hysteria2 connect failed: {msg}");
                 guard.last_fail = Some((std::time::Instant::now(), msg.clone()));
                 Err(anyhow!(msg))
             }
@@ -295,7 +295,7 @@ impl Hysteria2Outbound {
                     match conn_rx.quic.read_datagram().await {
                         Ok(pkt) => route_incoming_datagram(&conn_rx, pkt),
                         Err(e) => {
-                            tracing::debug!("hy2 datagram loop end: {e}");
+                            tracing::warn!("hy2 datagram loop end: {e}");
                             break;
                         }
                     }

@@ -178,14 +178,6 @@ async fn handle(
                 }),
             ))
         }
-        // eBPF datapath: kernel counters, table sizes, DNS-derived verdicts.
-        (&Method::GET, "/ebpf") | (&Method::GET, "/api/ebpf") => {
-            #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-            let body = crate::ebpf::status_json();
-            #[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-            let body = serde_json::json!({ "enabled": false, "built": false });
-            Ok(json_body(StatusCode::OK, &body))
-        }
         (&Method::GET, "/connections") | (&Method::GET, "/api/connections") => {
             let list = stats::global().list();
             Ok(json_body(StatusCode::OK, &list))

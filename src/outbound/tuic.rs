@@ -556,7 +556,7 @@ impl TuicOutbound {
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                tracing::debug!("tuic connect failed: {msg}");
+                tracing::warn!("tuic connect failed: {msg}");
                 guard.last_fail = Some((Instant::now(), msg.clone()));
                 Err(anyhow!(msg))
             }
@@ -599,7 +599,7 @@ impl TuicOutbound {
                 while let Ok(data) = c.quic.read_datagram().await {
                     c.router.dispatch(data);
                 }
-                tracing::debug!("tuic datagram loop end");
+                tracing::warn!("tuic datagram loop end");
             });
         }
 

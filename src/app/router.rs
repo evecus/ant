@@ -114,31 +114,6 @@ pub struct Router {
     /// Top-level `ipv6` flag (controls ruleset IP loading and listen dual-stack).
     global_ipv6: bool,
     dns_cache: Option<Arc<DnsCache>>,
-    /// Bumped whenever a rule-provider is replaced at runtime, so the eBPF
-    /// datapath can recompile its kernel tables.
-    rules_changed: tokio::sync::watch::Sender<u64>,
-}
-
-/// Address-level view of the `route:` rules, consumed by the eBPF rule
-/// compiler (`ebpf::compile`). One item per route entry, in order.
-#[cfg(feature = "ebpf")]
-pub struct RouteIpView {
-    pub items: Vec<RouteIpItem>,
-    pub final_outbound: Outbound,
-    /// `bypass-private-ip` ranges (empty when off).
-    pub private_nets: Vec<ipnet::IpNet>,
-}
-
-#[cfg(feature = "ebpf")]
-pub struct RouteIpItem {
-    pub outbound: Outbound,
-    /// Destination ranges, inclusive (merged for rulesets).
-    pub dst_v4: Vec<(u32, u32)>,
-    pub dst_v6: Vec<(u128, u128)>,
-    /// SRC-IP-CIDR networks.
-    pub src: Vec<ipnet::IpNet>,
-    /// The rule can match by domain (DOMAIN*, or a ruleset with domain entries).
-    pub domain: bool,
 }
 
 struct RouteEntry {
@@ -311,7 +286,6 @@ impl Router {
             ipv6,
             global_ipv6,
             dns_cache,
-            rules_changed: tokio::sync::watch::Sender::new(0),
         }))
     }
 
@@ -450,63 +424,6 @@ impl Router {
         if let Ok(mut g) = self.rulesets.write() {
             g.insert(name.to_string(), rs);
             tracing::info!(name, "ruleset hot-reloaded");
-        }
-        self.rules_changed.send_modify(|v| *v = v.wrapping_add(1));
-    }
-
-    /// Notified (value bumped) whenever a rule-provider is hot-reloaded.
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn subscribe_rule_changes(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.rules_changed.subscribe()
-    }
-
-    /// Snapshot of everything the eBPF compiler needs from `route:`.
-    #[cfg(feature = "ebpf")]
-    pub fn route_ip_view(&self) -> RouteIpView {
-        use crate::config::RuleKind;
-        let guard = self.rulesets.read().ok();
-        let items = self
-            .routes
-            .iter()
-            .map(|e| {
-                let mut item = RouteIpItem {
-                    outbound: e.outbound.clone(),
-                    dst_v4: Vec::new(),
-                    dst_v6: Vec::new(),
-                    src: Vec::new(),
-                    domain: false,
-                };
-                match &e.kind {
-                    RuleKind::Match => {}
-                    RuleKind::RuleSet(name) => {
-                        if let Some(rs) = guard.as_ref().and_then(|g| g.get(name)) {
-                            item.dst_v4 = rs.ipv4_ranges().to_vec();
-                            item.dst_v6 = rs.ipv6_ranges().to_vec();
-                            item.domain = rs.has_domain_rules();
-                        }
-                    }
-                    RuleKind::Domain(_)
-                    | RuleKind::DomainSuffix(_)
-                    | RuleKind::DomainKeyword(_)
-                    | RuleKind::DomainRegex(_) => item.domain = true,
-                    RuleKind::IpCidr(c) => match parse_net(c) {
-                        Some(ipnet::IpNet::V4(n)) => item
-                            .dst_v4
-                            .push((u32::from(n.network()), u32::from(n.broadcast()))),
-                        Some(ipnet::IpNet::V6(n)) => item
-                            .dst_v6
-                            .push((u128::from(n.network()), u128::from(n.broadcast()))),
-                        None => {}
-                    },
-                    RuleKind::SrcIpCidr(c) => item.src.extend(parse_net(c)),
-                }
-                item
-            })
-            .collect();
-        RouteIpView {
-            items,
-            final_outbound: self.final_outbound.clone(),
-            private_nets: self.private_nets.clone(),
         }
     }
 
@@ -756,17 +673,6 @@ fn rule_label(kind: &crate::config::RuleKind) -> String {
     }
 }
 
-/// `a.b.c.d/n` or a bare address (= /32, /128), truncated to its network.
-/// Same acceptance as [`ip_in_cidr`]: anything else matches nothing.
-#[cfg(feature = "ebpf")]
-fn parse_net(cidr: &str) -> Option<ipnet::IpNet> {
-    let s = cidr.trim();
-    if let Ok(ip) = s.parse::<IpAddr>() {
-        return Some(ipnet::IpNet::from(ip));
-    }
-    s.parse::<ipnet::IpNet>().ok().map(|n| n.trunc())
-}
-
 fn ip_in_cidr(addr: IpAddr, cidr: &str) -> bool {
     let cidr = cidr.trim();
     if let Ok(ip) = cidr.parse::<IpAddr>() {
@@ -881,7 +787,6 @@ mod tests {
             ipv6: true,
             global_ipv6: true,
             dns_cache: None,
-            rules_changed: tokio::sync::watch::Sender::new(0),
         }
     }
 
@@ -944,7 +849,6 @@ mod tests {
             ipv6: true,
             global_ipv6: true,
             dns_cache: None,
-            rules_changed: tokio::sync::watch::Sender::new(0),
         };
         match r.dns_action_for_domain("www.baidu.cn") {
             Some(DnsAction::Upstream(u)) => assert_eq!(u.to_string(), "udp://223.5.5.5:53"),
@@ -988,7 +892,6 @@ mod tests {
             ipv6: true,
             global_ipv6: true,
             dns_cache: None,
-            rules_changed: tokio::sync::watch::Sender::new(0),
         };
         // route 出站 block → None（rcode://success）
         assert!(r.dns_action_for_domain("www.baidu.cn").is_none());

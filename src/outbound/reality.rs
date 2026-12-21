@@ -31,7 +31,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
-use tracing::warn;
+use tracing::{debug, warn};
 
 type HmacSha256 = Hmac<Sha256>;
 type HmacSha384 = Hmac<Sha384>;
@@ -405,7 +405,7 @@ async fn reality_handshake(
 
     // 4. 发送 ClientHello（明文 TLS record）
     let record = wrap_plain_record(TLS_RECORD_HANDSHAKE, &client_hello)?;
-    tracing::trace!(
+    debug!(
         record_len = record.len(),
         hello_len = client_hello.len(),
         "REALITY: sending ClientHello"
@@ -419,7 +419,7 @@ async fn reality_handshake(
 
     let server_hello = read_plain_handshake(&mut inner, HS_SERVER_HELLO).await?;
     let parsed_server_hello = parse_server_hello(&server_hello)?;
-    tracing::trace!(
+    debug!(
         cipher_suite = format_args!("0x{:04x}", parsed_server_hello.cipher_suite),
         "REALITY: received ServerHello"
     );
@@ -465,7 +465,7 @@ async fn reality_handshake(
                     .ok_or_else(|| anyhow!("REALITY: decrypted empty handshake record"))?
             }
         };
-        tracing::trace!(
+        debug!(
             msg_type = msg.typ,
             body_len = msg.body.len(),
             "REALITY: handshake message"
@@ -486,7 +486,7 @@ async fn reality_handshake(
             HS_FINISHED => {
                 server_finished = msg.raw;
                 verify_finished(cipher.hash_kind(), &hs.server_secret, &transcript, &msg.body)?;
-                tracing::trace!("REALITY: server Finished verified");
+                debug!("REALITY: server Finished verified");
                 break;
             }
             HS_NEW_SESSION_TICKET => {
@@ -517,7 +517,7 @@ async fn reality_handshake(
     put_u24(client_finished_body.len(), &mut client_finished);
     client_finished.extend_from_slice(&client_finished_body);
     let encrypted_finished = client_hs.seal(TLS_RECORD_HANDSHAKE, &client_finished)?;
-    tracing::trace!(
+    debug!(
         finished_len = client_finished.len(),
         record_len = encrypted_finished.len(),
         "REALITY: sending client Finished"
@@ -525,7 +525,7 @@ async fn reality_handshake(
     inner.write_all(&encrypted_finished).await?;
     inner.flush().await?;
 
-    tracing::trace!("REALITY: TLS handshake complete");
+    debug!("REALITY: TLS handshake complete");
 
     Ok(RealityConnected {
         inner,
@@ -716,7 +716,7 @@ pub(crate) async fn read_plain_handshake<R: AsyncRead + Unpin>(r: &mut R, expect
         let record = read_record(r)
             .await?
             .ok_or_else(|| anyhow!("TLS: EOF while reading ServerHello"))?;
-        tracing::trace!(
+        debug!(
             record_type = record.typ,
             payload_len = record.payload.len(),
             "TLS: first record from server"
@@ -727,7 +727,7 @@ pub(crate) async fn read_plain_handshake<R: AsyncRead + Unpin>(r: &mut R, expect
         if record.typ != TLS_RECORD_HANDSHAKE {
             // 如果收到 Alert，说明服务端拒绝了连接
             if record.typ == TLS_RECORD_ALERT && record.payload.len() >= 2 {
-                tracing::debug!(
+                warn!(
                     alert_level = record.payload[0],
                     alert_desc = record.payload[1],
                     "TLS: server sent plaintext TLS Alert (handshake rejected)"
@@ -756,7 +756,7 @@ pub(crate) async fn fill_decrypted_handshake<R: AsyncRead + Unpin>(
             .await?
             .ok_or_else(|| anyhow!("TLS: EOF during encrypted handshake"))?;
         if record.typ == TLS_RECORD_CHANGE_CIPHER_SPEC {
-            tracing::trace!("TLS: skipping ChangeCipherSpec during handshake");
+            debug!("TLS: skipping ChangeCipherSpec during handshake");
             continue;
         }
         if record.typ != TLS_RECORD_APPLICATION_DATA {
@@ -785,7 +785,7 @@ pub(crate) async fn fill_decrypted_handshake<R: AsyncRead + Unpin>(
                         plaintext[1]
                     );
                 } else {
-                    tracing::debug!(
+                    warn!(
                         alert_len = plaintext.len(),
                         "TLS: server sent truncated encrypted TLS Alert"
                     );

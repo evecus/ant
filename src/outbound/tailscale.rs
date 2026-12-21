@@ -49,7 +49,7 @@ impl TailscaleOutbound {
                 bail!("tailscale: control-url must be an http(s) URL");
             }
         }
-        tracing::debug!(
+        tracing::info!(
             "proxy node `{tag}` (tailscale) ready (state_dir={:?}, ephemeral={})",
             cfg.ts_state_dir,
             cfg.ts_ephemeral

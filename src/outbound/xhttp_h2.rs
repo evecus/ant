@@ -51,7 +51,7 @@ use tokio::{
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tower::Service;
-use tracing::debug;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::reality::Tls13Stream;
@@ -397,7 +397,7 @@ impl XhttpShared {
     ) -> anyhow::Result<Request<XhttpBody>> {
         let uri: Uri = url.parse()?;
         let host = uri.host().unwrap_or("").to_string();
-        tracing::trace!(%method, %url, host = %host, "xhttp: building HTTP request");
+        debug!(%method, %url, host = %host, "xhttp: building HTTP request");
         let req = Request::builder()
             .method(method)
             .uri(uri.clone())
@@ -449,7 +449,7 @@ impl XhttpShared {
         if let Ok(val) = HeaderValue::from_str(&referer_value) {
             req.headers_mut().insert("referer", val);
         }
-        tracing::trace!(padding_len, "xhttp: applied XPadding to Referer header");
+        debug!(padding_len, "xhttp: applied XPadding to Referer header");
 
         Ok(req)
     }
@@ -465,9 +465,9 @@ async fn connect_stream_up_down(shared: Arc<XhttpShared>) -> anyhow::Result<Xhtt
         XhttpBody::Empty(Empty::new()),
         false,
     )?;
-    tracing::trace!("xhttp stream-up: sending GET download request");
+    debug!("xhttp stream-up: sending GET download request");
     let down_resp = shared.client.request(req).await?;
-    tracing::trace!(status = %down_resp.status(), "xhttp stream-up: download response received");
+    debug!(status = %down_resp.status(), "xhttp stream-up: download response received");
     check_status(down_resp.status(), "stream-down")?;
 
     // 关闭信号：上传 POST 失败时通知下行读取器返回错误。
@@ -483,21 +483,21 @@ async fn connect_stream_up_down(shared: Arc<XhttpShared>) -> anyhow::Result<Xhtt
     {
         let client = shared.client.clone();
         tokio::spawn(async move {
-            tracing::trace!("xhttp stream-up: sending POST upload request (background)");
+            debug!("xhttp stream-up: sending POST upload request (background)");
             let failed = match client.request(req).await {
                 Ok(resp) => {
-                    tracing::trace!(status = %resp.status(), "xhttp stream-up: upload response received");
+                    debug!(status = %resp.status(), "xhttp stream-up: upload response received");
                     // 4xx/5xx 表示服务端拒绝上行
                     match check_status(resp.status(), "stream-up") {
                         Ok(()) => false,
                         Err(e) => {
-                            tracing::debug!("xhttp stream-up POST rejected: {e}");
+                            warn!("xhttp stream-up POST rejected: {e}");
                             true
                         }
                     }
                 }
                 Err(e) => {
-                    tracing::debug!("xhttp stream-up POST failed: {e}");
+                    warn!("xhttp stream-up POST failed: {e}");
                     true
                 }
             };
@@ -508,7 +508,7 @@ async fn connect_stream_up_down(shared: Arc<XhttpShared>) -> anyhow::Result<Xhtt
         });
     }
 
-    tracing::trace!("xhttp stream-up: stream established");
+    debug!("xhttp stream-up: stream established");
     Ok(XhttpStream::new(read_half, XhttpWriter::Stream(body_tx)))
 }
 
@@ -522,9 +522,9 @@ async fn connect_packet_up(shared: Arc<XhttpShared>) -> anyhow::Result<XhttpStre
         XhttpBody::Empty(Empty::new()),
         false,
     )?;
-    tracing::trace!("xhttp packet-up: sending GET download request");
+    debug!("xhttp packet-up: sending GET download request");
     let down_resp = shared.client.request(req).await?;
-    tracing::trace!(status = %down_resp.status(), "xhttp packet-up: download response received");
+    debug!(status = %down_resp.status(), "xhttp packet-up: download response received");
     check_status(down_resp.status(), "packet-up/stream-down")?;
     let read_half = RespBodyReader::new(down_resp.into_body());
 
@@ -535,7 +535,7 @@ async fn connect_packet_up(shared: Arc<XhttpShared>) -> anyhow::Result<XhttpStre
         let shared = shared.clone();
         tokio::spawn(async move {
             let mut last_post = tokio::time::Instant::now();
-            tracing::trace!(
+            debug!(
                 max_post_bytes = shared.max_post_bytes,
                 min_post_interval_ms = shared.min_post_interval_ms,
                 "xhttp packet-up: upload loop started"
@@ -608,7 +608,7 @@ async fn connect_packet_up(shared: Arc<XhttpShared>) -> anyhow::Result<XhttpStre
                     let shared_clone = shared.clone();
                     tokio::spawn(async move {
                         if let Err(e) = post_packet(&shared_clone, seq, payload).await {
-                            tracing::debug!("xhttp packet-up POST error: {e}");
+                            warn!("xhttp packet-up POST error: {e}");
                         }
                         drop(_permit);
                     });
@@ -616,11 +616,11 @@ async fn connect_packet_up(shared: Arc<XhttpShared>) -> anyhow::Result<XhttpStre
                     last_post = tokio::time::Instant::now();
                 }
             }
-            tracing::trace!("xhttp packet-up: upload channel closed, upload loop exiting");
+            debug!("xhttp packet-up: upload channel closed, upload loop exiting");
         });
     }
 
-    tracing::trace!("xhttp packet-up: stream established");
+    debug!("xhttp packet-up: stream established");
     Ok(XhttpStream::new(read_half, XhttpWriter::Packet(up_tx)))
 }
 
@@ -628,9 +628,9 @@ async fn post_packet(shared: &XhttpShared, seq: u64, payload: Bytes) -> anyhow::
     let url = shared.packet_url(seq as i64);
     let payload_len = payload.len();
     let req = shared.build_request(&Method::POST, &url, XhttpBody::Full(Full::new(payload)), false)?;
-    tracing::trace!(seq, payload_len, "xhttp packet-up: POST upload");
+    debug!(seq, payload_len, "xhttp packet-up: POST upload");
     let resp = shared.client.request(req).await?;
-    tracing::trace!(seq, status = %resp.status(), "xhttp packet-up: POST response");
+    debug!(seq, status = %resp.status(), "xhttp packet-up: POST response");
     check_status(resp.status(), &format!("packet POST {seq}"))
 }
 
@@ -668,7 +668,7 @@ impl RespBodyReader {
                         }
                     }
                     Some(Err(e)) => {
-                        tracing::debug!(error = %e, "xhttp download: frame error");
+                        warn!(error = %e, "xhttp download: frame error");
                         let _ = tx
                             .send(Err(io::Error::new(io::ErrorKind::BrokenPipe, e)))
                             .await;
@@ -928,10 +928,10 @@ fn apply_default_masquerade(req: &mut Request<XhttpBody>) {
 
 fn check_status(status: StatusCode, ctx: &str) -> anyhow::Result<()> {
     if status.is_success() {
-        tracing::trace!(status = %status, ctx, "xhttp: HTTP status ok");
+        debug!(status = %status, ctx, "xhttp: HTTP status ok");
         Ok(())
     } else {
-        tracing::debug!(status = %status, ctx, "xhttp: HTTP status error");
+        warn!(status = %status, ctx, "xhttp: HTTP status error");
         anyhow::bail!("xhttp {ctx}: server returned {status}")
     }
 }

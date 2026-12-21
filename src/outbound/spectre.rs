@@ -238,7 +238,7 @@ impl SpectreOutbound {
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                tracing::debug!("spectre connect failed: {msg}");
+                tracing::warn!("spectre connect failed: {msg}");
                 guard.last_fail = Some((std::time::Instant::now(), msg.clone()));
                 Err(anyhow!(msg))
             }

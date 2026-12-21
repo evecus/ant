@@ -743,7 +743,7 @@ async fn recv_loop(mut reader: ReadHalf<BoxedStream>, session: Arc<AnyTlsSession
             CMD_ALERT => {
                 if data_len > 0 {
                     let buf = read_body!();
-                    tracing::debug!(
+                    tracing::warn!(
                         seq = session.seq,
                         msg = %String::from_utf8_lossy(&buf),
                         "anytls server alert"
@@ -766,7 +766,7 @@ async fn recv_loop(mut reader: ReadHalf<BoxedStream>, session: Arc<AnyTlsSession
                 // data_len == 0: stream confirmed; > 0: server rejected
                 if data_len > 0 {
                     let buf = read_body!();
-                    tracing::debug!(
+                    tracing::warn!(
                         seq = session.seq,
                         sid,
                         msg = %String::from_utf8_lossy(&buf),

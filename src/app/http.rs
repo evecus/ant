@@ -98,25 +98,15 @@ async fn one_hop(url: &str, extra: &HashMap<String, String>) -> Result<HttpRespo
     }
 }
 
-#[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-fn ebpf_identity_ready() -> bool {
-    crate::ebpf::identity_ready()
-}
-#[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-fn ebpf_identity_ready() -> bool {
-    false
-}
-
 /// Dial `host:port`.
 ///
 /// With the Android `VpnService.protect()` bridge active (`ANT_PROTECT_SOCK`),
 /// go through `sockopt::connect_tcp` (bootstrap DNS + protected socket) so the
-/// fetch bypasses our own VPN (also when the eBPF datapath is up, so the
-/// fetch is tagged as ant's own traffic). Everywhere else: plain `TcpStream::connect`,
+/// fetch bypasses our own VPN. Everywhere else: plain `TcpStream::connect`,
 /// exactly as before.
 async fn dial(host: &str, port: u16) -> Result<tokio::net::TcpStream> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    if crate::app::protect::enabled() || ebpf_identity_ready() {
+    if crate::app::protect::enabled() {
         return tokio::time::timeout(CONNECT_TIMEOUT, async {
             let addr = crate::dns::resolve_host_via_bootstrap(host, port).await?;
             crate::app::sockopt::connect_tcp(addr).await

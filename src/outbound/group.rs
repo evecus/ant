@@ -469,7 +469,7 @@ pub fn build_groups(
                 });
                 member_refs.push(shared);
                 selects.push(handle);
-                tracing::debug!(group = %cfg.name, "proxy-group select ready");
+                info!(group = %cfg.name, "proxy-group select ready");
             }
             "url-test" | "urltest" => {
                 let url = cfg
@@ -504,7 +504,7 @@ pub fn build_groups(
                         tokio::time::sleep(interval).await;
                     }
                 });
-                tracing::debug!(group = %cfg.name, url = %url, "proxy-group url-test ready");
+                info!(group = %cfg.name, url = %url, "proxy-group url-test ready");
             }
             "fallback" => {
                 let url = cfg
@@ -538,7 +538,7 @@ pub fn build_groups(
                         tokio::time::sleep(interval).await;
                     }
                 });
-                tracing::debug!(group = %cfg.name, "proxy-group fallback ready");
+                info!(group = %cfg.name, "proxy-group fallback ready");
             }
             "load-balance" | "loadbalance" => {
                 let strategy = match cfg
@@ -569,7 +569,7 @@ pub fn build_groups(
                     all: members,
                 });
                 member_refs.push(shared);
-                tracing::debug!(group = %cfg.name, "proxy-group load-balance ready");
+                info!(group = %cfg.name, "proxy-group load-balance ready");
             }
             "relay" => {
                 let shared: Members = Arc::new(RwLock::new(members.clone()));
@@ -589,7 +589,7 @@ pub fn build_groups(
                     all: members,
                 });
                 member_refs.push(shared);
-                tracing::debug!(group = %cfg.name, "proxy-group relay ready (exit = last member)");
+                info!(group = %cfg.name, "proxy-group relay ready (exit = last member)");
             }
             other => bail!("unsupported proxy-group type `{other}`"),
         }

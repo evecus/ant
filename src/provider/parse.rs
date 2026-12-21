@@ -143,7 +143,7 @@ fn yaml_proxies(provider: &str, text: &str) -> Option<Vec<ProxyConfig>> {
             if let Some(c) = link::from_link(s.trim()) {
                 out.push(c);
             } else {
-                tracing::debug!(
+                tracing::warn!(
                     provider = %provider,
                     index = i,
                     "unsupported payload entry skipped"
@@ -676,7 +676,7 @@ fn share_links(text: &str) -> Vec<ProxyConfig> {
         match link::from_link(line) {
             Some(c) => out.push(c),
             None => {
-                tracing::debug!(
+                tracing::warn!(
                     scheme = link::scheme_of(line),
                     "unsupported share link skipped"
                 );
@@ -722,7 +722,7 @@ pub fn finalize(
             c.name = format!("{base_name}_{n}");
         }
         if n > 1 {
-            tracing::debug!(
+            tracing::warn!(
                 provider = %provider,
                 name = %c.name,
                 "duplicate node name renamed"

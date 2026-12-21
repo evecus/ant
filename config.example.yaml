@@ -4,7 +4,7 @@
 
 # error | warn | info | debug | trace | off  (`off` disables logging entirely)
 # RUST_LOG, when set, overrides this value.
-log-level: info   # error | warn | info | debug | trace，各等级含义见 docs/logging.md
+log-level: info
 
 # Global persistent cache (redb). Default false.
 # Stores DNS / Fake-IP / select-group state only — rule-providers always use files.
@@ -679,36 +679,3 @@ route:
 #   - fake-ip6 route lives on the `ant-dummy` device
 #   - TUN device wait timeout: 30s
 #   - tproxy/tun fwmarks: 0x80/0xff and 0x81/0xff (separate route tables 80/81)
-
-# ---------------------------------------------------------------------------
-# eBPF transparent proxy (Linux / Android, kernel >= 6.6, root)
-# Build: cd ant-ebpf && cargo +nightly build --release -Zbuild-std=core \
-#          --target bpfel-unknown-none && cd .. && cargo build --release --features ebpf
-# TC hooks steer traffic in the kernel: reserved / local destinations never
-# reach ant; everything else enters the `antns` namespace and is routed by
-# `route:` exactly like the TPROXY inbound. No tproxy-port / nft / iptables
-# needed. Mutually exclusive with auto-route and tun.auto-route/redirect.
-# See docs/ebpf.md.
-# ---------------------------------------------------------------------------
-# ebpf:
-#   enable: true
-#   lan: [br-lan]            # gateway mode: capture forwarded LAN traffic (name or list)
-#   wan: auto                # auto | dynamic | <iface> | none — capture this host's own traffic
-#   ipv6: true               # also needs top-level ipv6: true; off = IPv6 passed through
-#   dns-hijack: true         # TCP/UDP :53 answered by ant's DNS (default: = dns.enable)
-#   udp-workers: 4           # parallel UDP sockets per family (1..4)
-#   flow-cache: true
-#   redirect-peer: true      # omit = auto (kernel >= 6.8); true/false to force
-#   steering-mark: 0x2027    # must differ from top-level `mark` (auto 255 when unset)
-#   new-flow-limit: 0        # new flows per LAN source per second, 0 = unlimited
-#   tcp-idle-timeout: 7200   # close a relayed TCP connection with no traffic for N seconds (0 = never)
-#   dns-warmup: 600          # seconds before MATCH may land in the kernel against domain rules
-#   bypass-cgroup:           # host processes never captured (cgroup v2)
-#     - sshd                 # = system.slice/sshd.service
-#   cgroup-proxy:            # host processes forced through an outbound (node / group)
-#     hy2-main: [qbittorrent]
-#   bypass-user: [0, chrony]  # socket owner uid / user name, never captured (host traffic only)
-#   user-proxy:              # public traffic of these uids forced through an outbound
-#     hy2-main: [1000, 10123]  # Android: per-app uid (u0_aN = 10000+N); a cgroup rule wins
-#   lan-bypass-ip: [192.168.1.10]           # LAN clients never captured (needs ebpf.lan)
-#   lan-bypass-mac: ["aa:bb:cc:dd:ee:ff"]

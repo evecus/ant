@@ -246,13 +246,13 @@ impl NativeTunReader {
                 return Ok(pkt);
             }
             if n < VIRTIO_NET_HDR_LEN {
-                tracing::debug!("tun: short read with vnet_hdr ({n} bytes), drop");
+                warn!("tun: short read with vnet_hdr ({n} bytes), drop");
                 continue;
             }
             let hdr = match VirtioNetHdr::decode(&self.read_buf[..VIRTIO_NET_HDR_LEN]) {
                 Ok(h) => h,
                 Err(e) => {
-                    tracing::debug!(err = %e, "tun: bad virtio_net_hdr, drop");
+                    warn!(err = %e, "tun: bad virtio_net_hdr, drop");
                     continue;
                 }
             };
@@ -265,14 +265,14 @@ impl NativeTunReader {
             let mut options = match hdr.to_gso_options() {
                 Ok(o) => o,
                 Err(e) => {
-                    tracing::debug!(err = %e, "tun: unsupported gso, pass through");
+                    warn!(err = %e, "tun: unsupported gso, pass through");
                     let mut pkt = take_buf(&mut self.free, payload.len());
                     pkt.copy_from_slice(payload);
                     return Ok(pkt);
                 }
             };
             if let Err(e) = gso::correct_gso_hdr_len(&mut options, payload) {
-                tracing::debug!(err = %e, "tun: correct_gso_hdr_len failed, drop");
+                warn!(err = %e, "tun: correct_gso_hdr_len failed, drop");
                 continue;
             }
             let max_segs = (payload.len() / options.gso_size.max(1) as usize) + 2;
@@ -298,7 +298,7 @@ impl NativeTunReader {
                     }
                 }
                 Err(e) => {
-                    tracing::debug!(err = %e, "tun: gso_split failed, pass through");
+                    warn!(err = %e, "tun: gso_split failed, pass through");
                     let mut pkt = take_buf(&mut self.free, payload.len());
                     pkt.copy_from_slice(payload);
                     return Ok(pkt);

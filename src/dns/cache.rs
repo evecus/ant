@@ -117,33 +117,6 @@ impl DnsCache {
     }
 }
 
-impl DnsCache {
-    /// Unexpired A / AAAA answers known to the cache, memory first, then the
-    /// persistent store: (domain, body). For re-publishing eBPF verdicts.
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn address_answers(&self) -> Vec<(String, Vec<u8>)> {
-        let mut out: Vec<(String, Vec<u8>)> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        if let Ok(g) = self.inner.lock() {
-            let now = Instant::now();
-            for ((domain, qtype), e) in g.map.iter() {
-                if (*qtype == 1 || *qtype == 28) && e.expires > now {
-                    seen.insert((domain.clone(), *qtype));
-                    out.push((domain.clone(), e.body.clone()));
-                }
-            }
-        }
-        if let Some(store) = &self.persistent {
-            for (domain, qtype, body) in store.dns_load_all() {
-                if (qtype == 1 || qtype == 28) && seen.insert((domain.clone(), qtype)) {
-                    out.push((domain, body));
-                }
-            }
-        }
-        out
-    }
-}
-
 /// Patch transaction ID of a cached response to match the query.
 pub fn apply_query_id(response: &mut [u8], query: &[u8]) {
     if response.len() >= 2 && query.len() >= 2 {

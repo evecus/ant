@@ -54,7 +54,7 @@ pub async fn refresh_remote(
         .filter(|u| !u.trim().is_empty())
         .with_context(|| format!("rule-provider `{}`: missing url", rs.name))?;
     // The URL can carry a token — log/echo the provider name only.
-    tracing::debug!(name = %rs.name, "updating remote ruleset");
+    info!(name = %rs.name, "updating remote ruleset");
     let data = crate::app::http::http_get(url)
         .await
         .with_context(|| format!("download ruleset `{}`", rs.name))?;
@@ -80,7 +80,7 @@ async fn load_one(
     let RulesetStorage::File(path) = &rs.storage;
     if path.is_file() {
         if file_is_ars(path)? {
-            tracing::debug!(
+            info!(
                 name = %rs.name,
                 source = path.display().to_string(),
                 "loading ruleset from local .ars (mmap)"
@@ -90,7 +90,7 @@ async fn load_one(
         }
         let data = std::fs::read(path)
             .with_context(|| format!("read ruleset `{}` from {}", rs.name, path.display()))?;
-        tracing::debug!(
+        info!(
             name = %rs.name,
             source = path.display().to_string(),
             bytes = data.len(),
@@ -106,12 +106,12 @@ async fn load_one(
             .as_deref()
             .filter(|u| !u.trim().is_empty())
             .with_context(|| format!("rule-provider `{}`: missing url", rs.name))?;
-        tracing::debug!(name = %rs.name, "downloading ruleset");
+        info!(name = %rs.name, "downloading ruleset");
         let data = crate::app::http::http_get(url)
             .await
             .with_context(|| format!("download ruleset `{}`", rs.name))?;
         write_storage(rs, &data, cache)?;
-        tracing::debug!(
+        info!(
             name = %rs.name,
             bytes = data.len(),
             dest = storage_label(&rs.storage),
@@ -187,7 +187,7 @@ fn parse_bytes(
             let report = CompiledRuleSet::from_adguard_text(text).with_context(|| {
                 format!("parse adguard ruleset `{name}`")
             })?;
-            tracing::debug!(
+            info!(
                 "parsed adguard ruleset `{name}` (valid={} ignored={} entries={})",
                 report.total_lines,
                 report.ignored_lines,
@@ -199,7 +199,7 @@ fn parse_bytes(
     };
 
     if fmt != "adguard" {
-        tracing::debug!(
+        info!(
             "parsed plaintext ruleset `{name}` (domains={} suffixes={} keywords={} regex={} v4={} v6={} ports={})",
             compiled.domains.len(),
             compiled.domain_suffixes.len(),

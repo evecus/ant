@@ -257,12 +257,6 @@ pub const UI_HTML: &str = r#"<!DOCTYPE html>
   .chip.ob-proxy { color:var(--ok); background:#ecfdf3; border-color:#bbf7d0; }
   .conn-sub { display:flex; gap:6px 14px; flex-wrap:wrap; margin-top:6px; font-size:11px; color:var(--muted); }
   .conn-sub .rule { color:var(--warn); font-weight:600; }
-  /* 入站类型标签：tproxy / redir / tun / ebpf */
-  .inb { font-size:10px; font-weight:700; border-radius:6px; padding:1px 6px; letter-spacing:.3px; border:1px solid var(--line); color:var(--muted); background:#f7f9fd; }
-  .inb.inb-tproxy { color:#0f766e; background:#ecfdf9; border-color:#c6f2e6; }
-  .inb.inb-redir { color:#475569; background:#f1f5f9; border-color:#e2e8f0; }
-  .inb.inb-tun { color:#9333ea; background:#faf5ff; border-color:#ecd9ff; }
-  .inb.inb-ebpf { color:#be185d; background:#fff0f6; border-color:#ffd3e6; }
   .conn-sub span { white-space:nowrap; }
 
   /* ── 连接详情弹窗 ───────────────────────────────────────── */
@@ -715,16 +709,6 @@ async function pullProvider(btn) {
 }
 
 // ── connections：列表只显示简略信息，点击弹窗看详情 ──────────
-// 入站类型标签。ebpf = 内核 TC 捕获后经 antns 交给 ant 的连接（ebpf: 配置块）。
-const INBOUND_LABELS = { tproxy: 'TProxy', redir: 'Redir', tun: 'TUN', ebpf: 'eBPF' };
-function inbTag(v) {
-  const k = String(v || '').toLowerCase();
-  const label = INBOUND_LABELS[k] || v || '—';
-  const cls = INBOUND_LABELS[k] ? ' inb-' + k : '';
-  const tip = k === 'ebpf' ? ' title="eBPF 数据面（内核捕获）"' : '';
-  return `<span class="inb${cls}"${tip}>${esc(label)}</span>`;
-}
-
 async function refreshConn() {
   try {
     const r = await api('/connections');
@@ -751,7 +735,7 @@ async function refreshConn() {
         </div>
         <div class="conn-sub">
           <span class="rule">${esc(c.rule)}</span>
-          ${inbTag(c.inbound)}
+          <span>${esc(c.inbound)}</span>
           <span>${esc(c.src_ip)}:${esc(c.src_port)}</span>
           <span>${fmtAge(c.age_ms)}</span>
         </div>
@@ -774,7 +758,7 @@ function openConnModal(id) {
   document.getElementById('modal-kv').innerHTML = [
     row('目标地址', `<code>${esc(c.dest_ip)}:${esc(c.dest_port)}</code>`),
     row('源地址', `<code>${esc(c.src_ip)}:${esc(c.src_port)}</code>`),
-    row('入站', inbTag(c.inbound)),
+    row('入站', esc(c.inbound)),
     row('流量类型', esc(c.network)),
     row('规则', `<span class="rule" style="color:var(--warn)">${esc(c.rule)}</span>`),
     row('出站', esc(c.outbound)),

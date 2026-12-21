@@ -205,18 +205,7 @@ async fn run_tproxy_udp(
     tracing::info!("tproxy UDP listening on {}", bind);
 
     let raw = Arc::new(RawSockets::new(bind).context("create raw socket (need CAP_NET_RAW)")?);
-    serve_tproxy_udp(sock, raw, router, outbounds).await
-}
 
-/// Receive loop of a transparent UDP socket (`IP_RECVORIGDSTADDR` set):
-/// one session task per (client, original destination). Replies are sent
-/// from `raw` with the original destination as their source address.
-async fn serve_tproxy_udp(
-    sock: Arc<UdpSocket>,
-    raw: Arc<RawSockets>,
-    router: Arc<Router>,
-    outbounds: Arc<OutboundManager>,
-) -> Result<()> {
     let nat: Arc<Mutex<HashMap<UdpNatKey, mpsc::Sender<Vec<u8>>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 

@@ -201,49 +201,6 @@ impl AppCache {
         Ok(())
     }
 
-    /// Every unexpired DNS answer on disk: (domain, qtype, body). Used by the
-    /// eBPF datapath to re-publish per-IP verdicts after a restart (the
-    /// kernel maps start empty). Pending write-behind entries are flushed
-    /// first so nothing just answered is missed.
-    #[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-    pub fn dns_load_all(&self) -> Vec<(String, u16, Vec<u8>)> {
-        self.flush();
-        let mut out = Vec::new();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let Ok(txn) = self.db.begin_read() else {
-            return out;
-        };
-        let Ok(table) = txn.open_table(DNS) else {
-            return out;
-        };
-        let Ok(iter) = table.iter() else {
-            return out;
-        };
-        for item in iter.flatten() {
-            let key = item.0.value();
-            let data = item.1.value();
-            let Some((domain, qtype)) = key.rsplit_once('|') else {
-                continue;
-            };
-            let Ok(qtype) = qtype.parse::<u16>() else {
-                continue;
-            };
-            if data.len() < 8 {
-                continue;
-            }
-            let mut exp = [0u8; 8];
-            exp.copy_from_slice(&data[..8]);
-            if now >= u64::from_be_bytes(exp) {
-                continue;
-            }
-            out.push((domain.to_string(), qtype, data[8..].to_vec()));
-        }
-        out
-    }
-
     // ── Fake-IP ────────────────────────────────────────────────────
 
     /// Load all domain↔ip mappings. Returns (domain, ip_str) pairs.

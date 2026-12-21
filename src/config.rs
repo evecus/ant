@@ -19,12 +19,7 @@ pub struct Config {
     /// Linux system-wide transparent proxy: nft/iptables + policy routing.
     /// Mutually exclusive with `tun.auto-route` / `tun.auto-redirect`.
     #[serde(default, rename = "auto-route")]
-    pub auto_route: AutoRouteConfig,
-    /// Linux eBPF transparent proxy (TC + sk_lookup, ported from silk).
-    /// Mutually exclusive with `auto-route` / `tun.auto-route` /
-    /// `tun.auto-redirect`. Needs a build with `--features ebpf`.
-    #[serde(default)]
-    pub ebpf: EbpfConfig,
+    pub firewall: FirewallConfig,
     /// Proxy nodes: list under `proxies:`; each node has a unique `name`.
     #[serde(default)]
     pub proxies: Vec<ProxyConfig>,
@@ -201,241 +196,6 @@ fn default_tun_mtu() -> u32 {
     1500
 }
 
-/// `ebpf:` block — kernel datapath (TC hooks + `antns` proxy namespace +
-/// sk_lookup), ported from silk. Traffic the kernel settles (`direct` /
-/// `block`) never reaches userspace; everything else is handed to the same
-/// handlers the TPROXY inbound uses and routed by the normal `route:` rules.
-///
-/// Fields are consumed only by the Linux-only `ebpf` module (feature `ebpf`).
-#[cfg_attr(
-    not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))),
-    allow(dead_code)
-)]
-#[derive(Debug, Clone, Deserialize)]
-pub struct EbpfConfig {
-    /// Master switch. Default false.
-    #[serde(default)]
-    pub enable: bool,
-    /// LAN interfaces to capture forwarded traffic on (gateway mode). A single
-    /// name or a list. Empty = no LAN capture.
-    #[serde(default, deserialize_with = "one_or_many")]
-    pub lan: Vec<String>,
-    /// Interface whose egress captures host-originated traffic:
-    /// `auto` (default-route interface; dynamic on Android) | `dynamic`
-    /// (follow every interface with a default route) | `<iface>` | `none`.
-    #[serde(default = "default_ebpf_wan")]
-    pub wan: String,
-    /// Capture IPv6 as well (also requires top-level `ipv6: true`).
-    /// When off, IPv6 is passed straight through in the kernel.
-    #[serde(default = "default_true")]
-    pub ipv6: bool,
-    /// Steer TCP/UDP :53 to ant's DNS module (answered in place, whatever
-    /// `dns.route-hijack` says). Omitted → on when `dns.enable` is true.
-    #[serde(default, rename = "dns-hijack")]
-    pub dns_hijack: Option<bool>,
-    /// Parallel transparent UDP sockets per address family (1..=4); the
-    /// kernel pins each flow to one of them by 5-tuple hash.
-    #[serde(default = "default_ebpf_udp_workers", rename = "udp-workers")]
-    pub udp_workers: u8,
-    /// Per-flow verdict cache in the kernel. Turn off only to debug rules.
-    #[serde(default = "default_true", rename = "flow-cache")]
-    pub flow_cache: bool,
-    /// Use `bpf_redirect_peer` on LAN ingress. Omitted → auto (kernel >= 6.8).
-    #[serde(default, rename = "redirect-peer")]
-    pub redirect_peer: Option<bool>,
-    /// skb mark that steers captured packets to the listeners inside `antns`.
-    /// Must differ from the top-level `mark` (ant's own SO_MARK).
-    #[serde(default = "default_ebpf_steering_mark", rename = "steering-mark")]
-    pub steering_mark: u32,
-    /// New flows per source per second on LAN ingress (0 = unlimited).
-    #[serde(default, rename = "new-flow-limit")]
-    pub new_flow_limit: u32,
-    /// Seconds without a byte in either direction after which a relayed TCP
-    /// connection is closed (0 = never). Frees flows whose peer vanished
-    /// without a FIN/RST.
-    #[serde(default = "default_ebpf_tcp_idle_timeout", rename = "tcp-idle-timeout")]
-    pub tcp_idle_timeout: u64,
-    /// cgroup v2 paths whose host-originated traffic is never captured.
-    /// A bare name `foo` means `system.slice/foo.service`.
-    #[serde(default, rename = "bypass-cgroup")]
-    pub bypass_cgroup: Vec<String>,
-    /// Seconds after start before `MATCH` may be settled in the kernel while
-    /// domain rules disagree with it. Clients still hold DNS answers ant
-    /// never saw (from before the start); until they re-resolve, unmatched
-    /// traffic keeps entering userspace. 0 = immediately.
-    #[serde(default = "default_ebpf_dns_warmup", rename = "dns-warmup")]
-    pub dns_warmup: u64,
-    /// LAN source addresses / prefixes that are never captured (LAN ingress).
-    #[serde(default, rename = "lan-bypass-ip")]
-    pub lan_bypass_ip: Vec<String>,
-    /// LAN source MAC addresses that are never captured.
-    #[serde(default, rename = "lan-bypass-mac")]
-    pub lan_bypass_mac: Vec<String>,
-    /// Force host processes through an outbound: `<node or group>: [cgroup
-    /// paths]`. Public destinations of those cgroups use that outbound
-    /// whatever `route:` says; `block` still blocks, reserved / local
-    /// destinations keep their verdict. Same path syntax as `bypass-cgroup`.
-    #[serde(default, rename = "cgroup-proxy")]
-    pub cgroup_proxy: std::collections::BTreeMap<String, Vec<String>>,
-    /// Socket owner uids (numbers or user names) whose host-originated
-    /// traffic is never captured. Host traffic only; a matching cgroup rule
-    /// wins over a uid rule.
-    #[serde(default, rename = "bypass-user")]
-    pub bypass_user: Vec<UidSpec>,
-    /// Force host users through an outbound: `<node or group>: [uid | user
-    /// name, ...]`. Same semantics as `cgroup-proxy`, keyed by socket owner.
-    #[serde(default, rename = "user-proxy")]
-    pub user_proxy: std::collections::BTreeMap<String, Vec<UidSpec>>,
-}
-
-/// An `ebpf.bypass-user` / `user-proxy` entry: a numeric uid or a user name
-/// (resolved with getpwnam; on Android also `u0_a123`, `system`, ...).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-pub enum UidSpec {
-    Num(u32),
-    Name(String),
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn lookup_user(name: &str) -> Result<u32> {
-    let c = std::ffi::CString::new(name).context("user name contains NUL")?;
-    let mut buf = vec![0u8; 1024];
-    loop {
-        // SAFETY: plain libc call; every pointer outlives it.
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut res: *mut libc::passwd = std::ptr::null_mut();
-        let rc = unsafe { libc::getpwnam_r(c.as_ptr(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut res) };
-        if rc == libc::ERANGE && buf.len() < (1 << 20) {
-            buf.resize(buf.len() * 4, 0);
-            continue;
-        }
-        if rc != 0 || res.is_null() {
-            bail!("unknown user {name:?}");
-        }
-        return Ok(pwd.pw_uid);
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn lookup_user(name: &str) -> Result<u32> {
-    bail!("user name {name:?}: only numeric uids are supported on this platform")
-}
-
-impl UidSpec {
-    pub fn resolve(&self) -> Result<u32> {
-        let uid = match self {
-            UidSpec::Num(n) => *n,
-            UidSpec::Name(s) => match s.trim().parse::<u32>() {
-                Ok(n) => n,
-                Err(_) => lookup_user(s.trim())?,
-            },
-        };
-        // (uid_t)-1 is "no uid" in the kernel.
-        if uid == u32::MAX {
-            bail!("invalid uid {uid}");
-        }
-        Ok(uid)
-    }
-}
-
-impl Default for EbpfConfig {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            lan: Vec::new(),
-            wan: default_ebpf_wan(),
-            ipv6: true,
-            dns_hijack: None,
-            udp_workers: default_ebpf_udp_workers(),
-            flow_cache: true,
-            redirect_peer: None,
-            steering_mark: default_ebpf_steering_mark(),
-            new_flow_limit: 0,
-            tcp_idle_timeout: default_ebpf_tcp_idle_timeout(),
-            bypass_cgroup: Vec::new(),
-            dns_warmup: default_ebpf_dns_warmup(),
-            lan_bypass_ip: Vec::new(),
-            lan_bypass_mac: Vec::new(),
-            cgroup_proxy: std::collections::BTreeMap::new(),
-            bypass_user: Vec::new(),
-            user_proxy: std::collections::BTreeMap::new(),
-        }
-    }
-}
-
-fn default_ebpf_tcp_idle_timeout() -> u64 {
-    7200
-}
-
-fn default_ebpf_dns_warmup() -> u64 {
-    600
-}
-
-#[cfg_attr(
-    not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))),
-    allow(dead_code)
-)]
-impl EbpfConfig {
-    /// Effective `dns-hijack` (omitted → follows `dns.enable`).
-    pub fn dns_hijack_effective(&self, dns_enable: bool) -> bool {
-        self.dns_hijack.unwrap_or(dns_enable)
-    }
-}
-
-fn default_ebpf_wan() -> String {
-    "auto".to_string()
-}
-
-fn default_ebpf_udp_workers() -> u8 {
-    4
-}
-
-/// Same value silk uses (`TPROXY_MARK`); kept in sync with
-/// `ebpf::common::DEFAULT_STEERING_MARK`.
-fn default_ebpf_steering_mark() -> u32 {
-    0x2027
-}
-
-/// Skb mark bit the eBPF datapath sets on packets it already classified
-/// DIRECT (`ebpf::common::CLASSIFIED_MARK`). Neither ant's SO_MARK nor the
-/// steering mark may carry it.
-pub(crate) const EBPF_CLASSIFIED_MARK: u32 = 0x1000_0000;
-
-/// `aa:bb:cc:dd:ee:ff` or `aa-bb-cc-dd-ee-ff`.
-pub(crate) fn parse_mac(s: &str) -> Option<[u8; 6]> {
-    let parts: Vec<&str> = s.trim().split([':', '-']).collect();
-    if parts.len() != 6 {
-        return None;
-    }
-    let mut out = [0u8; 6];
-    for (o, p) in out.iter_mut().zip(parts) {
-        if p.len() != 2 {
-            return None;
-        }
-        *o = u8::from_str_radix(p, 16).ok()?;
-    }
-    Some(out)
-}
-
-/// Accept `key: value` as well as `key: [a, b]`.
-fn one_or_many<'de, D>(d: D) -> std::result::Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum OneOrMany {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match Option::<OneOrMany>::deserialize(d)? {
-        None => Vec::new(),
-        Some(OneOrMany::One(s)) => vec![s],
-        Some(OneOrMany::Many(v)) => v,
-    })
-}
-
 /// Linux/Android system-wide transparent proxy control plane (`auto-route:`).
 ///
 /// Deploys nftables (preferred) or iptables + policy routing via rtnetlink.
@@ -443,11 +203,11 @@ where
 /// Related base configs (redir/tproxy ports, tun, dns) must be present when
 /// the corresponding mode/feature is enabled.
 ///
-/// Fields are consumed only by the Linux-only `auto_route` module; the
+/// Fields are consumed only by the Linux-only `firewall` module; the
 /// `cfg_attr` keeps non-Linux builds from reporting them as dead code.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
-pub struct AutoRouteConfig {
+pub struct FirewallConfig {
     /// Master switch. Default false.
     #[serde(default)]
     pub enable: bool,
@@ -521,7 +281,7 @@ pub struct AutoRouteConfig {
     pub cgroup_id: Option<String>,
 }
 
-impl Default for AutoRouteConfig {
+impl Default for FirewallConfig {
     fn default() -> Self {
         Self {
             enable: false,
@@ -2646,9 +2406,7 @@ impl Config {
         }
 
         // ── auto-route ──────────────────────────────────────────────
-        self.validate_auto_route()?;
-        // ── ebpf ───────────────────────────────────────────────────────
-        self.validate_ebpf()?;
+        self.validate_firewall()?;
 
         Ok(())
     }
@@ -2658,8 +2416,8 @@ impl Config {
     /// `&mut self` because it may auto-assign `global.mark` (loop prevention).
     // 非 Linux/Android 上首个块直接 bail!，末尾的 `Ok(())` 不可达（clippy -D warnings）。
     #[allow(unreachable_code)]
-    fn validate_auto_route(&mut self) -> Result<()> {
-        let iar = &self.auto_route;
+    fn validate_firewall(&mut self) -> Result<()> {
+        let iar = &self.firewall;
         if !iar.enable {
             return Ok(());
         }
@@ -2874,152 +2632,6 @@ impl Config {
             }
         }
 
-        Ok(())
-    }
-
-    /// Validate `ebpf:`: platform, mutual exclusion with the other system-wide
-    /// capture modes, DNS prerequisites and the mark layout.
-    ///
-    /// `&mut self` because it may auto-assign `global.mark` (ant's SO_MARK,
-    /// which is how the kernel recognises ant's own outbound traffic).
-    fn validate_ebpf(&mut self) -> Result<()> {
-        if !self.ebpf.enable {
-            return Ok(());
-        }
-        if !cfg!(any(target_os = "linux", target_os = "android")) {
-            bail!("ebpf is only supported on Linux and Android");
-        }
-        if self.auto_route.enable {
-            bail!("ebpf.enable is mutually exclusive with auto-route.enable; disable one of them");
-        }
-        if self.tun.auto_route {
-            bail!("ebpf.enable is mutually exclusive with tun.auto-route; disable one of them");
-        }
-        if self.tun.auto_redirect {
-            bail!("ebpf.enable is mutually exclusive with tun.auto-redirect; disable one of them");
-        }
-
-        // Before `e` mutably borrows self.ebpf.
-        let known = self.outbound_names();
-        let e = &mut self.ebpf;
-        e.lan = e
-            .lan
-            .iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && s != "none")
-            .collect();
-        e.wan = e.wan.trim().to_string();
-        if e.wan.is_empty() {
-            e.wan = "none".into();
-        }
-        if e.lan.iter().any(|s| s == "auto" || s == "dynamic") {
-            bail!("ebpf.lan takes interface names (auto/dynamic are only valid for ebpf.wan)");
-        }
-        if e.lan.is_empty() && e.wan == "none" {
-            bail!("ebpf.enable=true captures nothing: set ebpf.lan and/or ebpf.wan");
-        }
-        // lan 与 wan 可以是同一块网卡（与 silk 一致）：lan 挂 ingress，
-        // wan 挂 egress（+ 只观察的 ingress），互不冲突。
-        if !(1..=4).contains(&e.udp_workers) {
-            bail!("ebpf.udp-workers must be 1..=4 (got {})", e.udp_workers);
-        }
-        for ip in &e.lan_bypass_ip {
-            let s = ip.trim();
-            if s.parse::<ipnet::IpNet>().is_err() && s.parse::<std::net::IpAddr>().is_err() {
-                bail!("ebpf.lan-bypass-ip: `{s}` is not an IP address or CIDR");
-            }
-        }
-        for mac in &e.lan_bypass_mac {
-            if parse_mac(mac).is_none() {
-                bail!("ebpf.lan-bypass-mac: `{mac}` is not a MAC address (aa:bb:cc:dd:ee:ff)");
-            }
-        }
-        if (!e.lan_bypass_ip.is_empty() || !e.lan_bypass_mac.is_empty()) && e.lan.is_empty() {
-            bail!("ebpf.lan-bypass-ip / lan-bypass-mac need ebpf.lan (they apply to LAN capture only)");
-        }
-        if e.cgroup_proxy.len() > 200 {
-            bail!("ebpf.cgroup-proxy: at most 200 outbounds");
-        }
-        let mut seen = std::collections::HashSet::new();
-        for p in &e.bypass_cgroup {
-            seen.insert(p.trim().trim_matches('/').to_string());
-        }
-        for (ob, paths) in &e.cgroup_proxy {
-            let n = normalize_outbound_name(ob);
-            if n == "direct" || n == "block" {
-                bail!("ebpf.cgroup-proxy: `{ob}` must be a node or proxy-group (use bypass-cgroup for direct)");
-            }
-            if !known.iter().any(|k| *k == n || *k == *ob) {
-                bail!("ebpf.cgroup-proxy: unknown outbound `{ob}`");
-            }
-            for p in paths {
-                if !seen.insert(p.trim().trim_matches('/').to_string()) {
-                    bail!("ebpf: cgroup `{p}` is listed more than once (bypass-cgroup / cgroup-proxy)");
-                }
-            }
-        }
-        // bypass-user / user-proxy: socket owner uid, host traffic only.
-        if e.cgroup_proxy.len() + e.user_proxy.len() > 200 {
-            bail!("ebpf.cgroup-proxy + ebpf.user-proxy: at most 200 outbounds in total");
-        }
-        let mut uid_modes: HashMap<u32, String> = HashMap::new();
-        let mut claim = |uid: u32, mode: &str| -> Result<()> {
-            match uid_modes.get(&uid) {
-                // The same uid twice under one mode is harmless.
-                Some(prev) if prev != mode => {
-                    bail!("ebpf: uid {uid} is listed under both `{prev}` and `{mode}` (bypass-user / user-proxy)")
-                }
-                _ => {
-                    uid_modes.insert(uid, mode.to_string());
-                    Ok(())
-                }
-            }
-        };
-        for s in &e.bypass_user {
-            let uid = s.resolve().context("ebpf.bypass-user")?;
-            claim(uid, "bypass-user")?;
-        }
-        for (ob, specs) in &e.user_proxy {
-            let n = normalize_outbound_name(ob);
-            if n == "direct" || n == "block" {
-                bail!("ebpf.user-proxy: `{ob}` must be a node or proxy-group (use bypass-user for direct)");
-            }
-            if !known.iter().any(|k| *k == n || *k == *ob) {
-                bail!("ebpf.user-proxy: unknown outbound `{ob}`");
-            }
-            for s in specs {
-                let uid = s.resolve().with_context(|| format!("ebpf.user-proxy[{ob}]"))?;
-                claim(uid, &n)?;
-            }
-        }
-        if e.dns_hijack == Some(true) && !self.dns.enable {
-            bail!("ebpf.dns-hijack requires dns.enable=true (ant's DNS module answers the hijacked queries)");
-        }
-
-        // ant's own sockets carry `mark` (SO_MARK); the kernel passes skbs
-        // whose mark equals it. Auto-assign like auto-route / TUN do.
-        if self.global.mark == 0 {
-            self.global.mark = 255;
-            tracing::info!("ebpf: top-level `mark` not set, using 255");
-        }
-        let steering = self.ebpf.steering_mark;
-        if steering == 0 {
-            bail!("ebpf.steering-mark must be non-zero");
-        }
-        if steering == self.global.mark {
-            bail!(
-                "ebpf.steering-mark 0x{steering:x} equals the top-level `mark` (ant's own \
-                 traffic would be steered back into ant); choose different values"
-            );
-        }
-        for (what, v) in [("top-level `mark`", self.global.mark), ("ebpf.steering-mark", steering)] {
-            if v & EBPF_CLASSIFIED_MARK != 0 {
-                bail!(
-                    "{what} 0x{v:x} uses bit 0x{EBPF_CLASSIFIED_MARK:x}, which the eBPF datapath \
-                     reserves for already-classified packets"
-                );
-            }
-        }
         Ok(())
     }
 }
@@ -3562,7 +3174,7 @@ rules:
     #[test]
     fn iar_disabled_ok() {
         let cfg = parse(&iar_base("")).unwrap();
-        assert!(!cfg.auto_route.enable);
+        assert!(!cfg.firewall.enable);
     }
 
     #[test]
@@ -3726,9 +3338,9 @@ rules:
             "auto-route:\n  enable: true\n  tcp-mode: redir\n  lan-proxy: true\n  lan-interface: [eth0]\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert!(cfg.auto_route.enable);
-        assert_eq!(cfg.auto_route.tcp_mode.as_deref(), Some("redir"));
-        assert_eq!(cfg.auto_route.lan_interface, vec!["eth0".to_string()]);
+        assert!(cfg.firewall.enable);
+        assert_eq!(cfg.firewall.tcp_mode.as_deref(), Some("redir"));
+        assert_eq!(cfg.firewall.lan_interface, vec!["eth0".to_string()]);
     }
 
     #[test]
@@ -3737,7 +3349,7 @@ rules:
             "auto-route:\n  enable: true\n  tcp-mode: tproxy\n  udp-mode: tproxy\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.auto_route.udp_mode.as_deref(), Some("tproxy"));
+        assert_eq!(cfg.firewall.udp_mode.as_deref(), Some("tproxy"));
     }
 
     #[test]
@@ -3747,7 +3359,7 @@ rules:
              auto-route:\n  enable: true\n  tcp-mode: tun\n  udp-mode: tun\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.auto_route.tcp_mode.as_deref(), Some("tun"));
+        assert_eq!(cfg.firewall.tcp_mode.as_deref(), Some("tun"));
         assert!(cfg.tun.enable);
     }
 
@@ -3757,8 +3369,8 @@ rules:
             "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n  primary-gid: 2333\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.auto_route.bypass_type.as_deref(), Some("gid"));
-        assert_eq!(cfg.auto_route.primary_gid, Some(2333));
+        assert_eq!(cfg.firewall.bypass_type.as_deref(), Some("gid"));
+        assert_eq!(cfg.firewall.primary_gid, Some(2333));
     }
 
     #[test]
@@ -3804,8 +3416,8 @@ rules:
             "auto-route:\n  enable: true\n  tcp-mode: redir\n  bypass-type: gid\n",
         );
         let cfg = parse(&yaml).unwrap();
-        assert_eq!(cfg.auto_route.bypass_type.as_deref(), Some("gid"));
-        assert_eq!(cfg.auto_route.primary_gid, None);
+        assert_eq!(cfg.firewall.bypass_type.as_deref(), Some("gid"));
+        assert_eq!(cfg.firewall.primary_gid, None);
     }
 
     #[test]
@@ -3951,128 +3563,4 @@ rules:
         }
     }
 
-    // ── ebpf ───────────────────────────────────────────────────────────
-
-    #[test]
-    fn ebpf_disabled_by_default() {
-        let cfg = parse(&iar_base("")).unwrap();
-        assert!(!cfg.ebpf.enable);
-        assert_eq!(cfg.ebpf.wan, "auto");
-        assert_eq!(cfg.ebpf.udp_workers, 4);
-        assert_eq!(cfg.ebpf.dns_warmup, 600);
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_minimal_ok_and_mark_auto_assigned() {
-        let cfg = parse(&iar_base("ebpf:\n  enable: true\n")).unwrap();
-        assert!(cfg.ebpf.enable);
-        assert_eq!(cfg.global.mark, 255);
-        // dns.enable is false in iar_base → dns-hijack follows it
-        assert!(!cfg.ebpf.dns_hijack_effective(cfg.dns.enable));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_lan_accepts_string_or_list() {
-        let one = parse(&iar_base("ebpf:\n  enable: true\n  lan: br-lan\n")).unwrap();
-        assert_eq!(one.ebpf.lan, vec!["br-lan".to_string()]);
-        let many =
-            parse(&iar_base("ebpf:\n  enable: true\n  lan: [br-lan, wg0]\n")).unwrap();
-        assert_eq!(many.ebpf.lan, vec!["br-lan".to_string(), "wg0".to_string()]);
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_mutex_auto_route() {
-        let yaml = iar_base(
-            "ebpf:\n  enable: true\nauto-route:\n  enable: true\n  tcp-mode: redir\n",
-        );
-        let err = format!("{:#}", parse(&yaml).unwrap_err());
-        assert!(err.contains("mutually exclusive"), "got: {err}");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_requires_something_to_capture() {
-        let yaml = iar_base("ebpf:\n  enable: true\n  wan: none\n");
-        let err = format!("{:#}", parse(&yaml).unwrap_err());
-        assert!(err.contains("captures nothing"), "got: {err}");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_dns_hijack_requires_dns() {
-        let yaml = iar_base("ebpf:\n  enable: true\n  dns-hijack: true\n");
-        let err = format!("{:#}", parse(&yaml).unwrap_err());
-        assert!(err.contains("dns.enable"), "got: {err}");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_steering_mark_must_differ_from_mark() {
-        let yaml = iar_base("mark: 8231\nebpf:\n  enable: true\n");
-        let err = format!("{:#}", parse(&yaml).unwrap_err());
-        assert!(err.contains("steering-mark"), "got: {err}");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_rejects_classified_mark_bit() {
-        let yaml = iar_base("mark: 0x10000001\nebpf:\n  enable: true\n");
-        let err = format!("{:#}", parse(&yaml).unwrap_err());
-        assert!(err.contains("reserves"), "got: {err}");
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_lan_bypass_needs_lan_and_valid_values() {
-        let err = format!(
-            "{:#}",
-            parse(&iar_base("ebpf:\n  enable: true\n  lan-bypass-ip: [10.0.0.5]\n")).unwrap_err()
-        );
-        assert!(err.contains("need ebpf.lan"), "got: {err}");
-        let bad = iar_base("ebpf:\n  enable: true\n  lan: br-lan\n  lan-bypass-mac: [zz:00:00:00:00:00]\n");
-        assert!(parse(&bad).is_err());
-        let ok = iar_base(
-            "ebpf:\n  enable: true\n  lan: br-lan\n  lan-bypass-ip: [10.0.0.5, 10.1.0.0/16]\n  lan-bypass-mac: [AA-bb-cc-dd-ee-01]\n",
-        );
-        assert!(parse(&ok).is_ok());
-        assert_eq!(parse_mac("aa:bb:cc:dd:ee:01"), Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 1]));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_user_rules_validation() {
-        let base = |extra: &str| iar_base(&format!("ebpf:\n  enable: true\n{extra}"));
-        // Numbers and names (`root` = 0) both resolve.
-        assert!(parse(&base("  bypass-user: [1000, root]\n  user-proxy:\n    hy2-main: [10123]\n")).is_ok());
-        assert!(parse(&base("  user-proxy:\n    direct: [1000]\n")).is_err());
-        assert!(parse(&base("  user-proxy:\n    nosuch: [1000]\n")).is_err());
-        assert!(parse(&base("  bypass-user: [no-such-user-xyz]\n")).is_err());
-        // Same uid under two modes (once by number, once by name).
-        assert!(parse(&base("  bypass-user: [0]\n  user-proxy:\n    hy2-main: [root]\n")).is_err());
-        // (uid_t)-1 is not a uid.
-        assert!(parse(&base("  bypass-user: [4294967295]\n")).is_err());
-        // Same uid twice under one mode is harmless.
-        assert!(parse(&base("  bypass-user: [1000, 1000]\n")).is_ok());
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_cgroup_proxy_validation() {
-        let base = |extra: &str| iar_base(&format!("ebpf:\n  enable: true\n{extra}"));
-        assert!(parse(&base("  cgroup-proxy:\n    direct: [qbittorrent]\n")).is_err());
-        assert!(parse(&base("  cgroup-proxy:\n    nosuch: [qbittorrent]\n")).is_err());
-        let dup = "  bypass-cgroup: [sshd]\n  cgroup-proxy:\n    hy2-main: [sshd]\n";
-        assert!(parse(&base(dup)).is_err());
-        assert!(parse(&base("  cgroup-proxy:\n    hy2-main: [qbittorrent]\n")).is_ok());
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn ebpf_udp_workers_range() {
-        let yaml = iar_base("ebpf:\n  enable: true\n  udp-workers: 9\n");
-        assert!(parse(&yaml).is_err());
-    }
 }

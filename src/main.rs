@@ -13,8 +13,6 @@ mod app;
 mod config;
 mod dns;
 mod inbound;
-#[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-mod ebpf;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod firewall;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows", target_os = "macos"))]
@@ -199,7 +197,7 @@ async fn main() -> Result<()> {
     }
     let bind = cfg.global.bind_address.clone();
     let ipv6 = cfg.global.ipv6;
-    tracing::debug!("bind-address={bind} ipv6={ipv6}");
+    tracing::info!("bind-address={bind} ipv6={ipv6}");
     // Fail fast (non-zero exit) if any configured port is already occupied.
     app::sockopt::preflight_ports(&cfg).context("listen port check failed")?;
     let cache = if cfg.global.cache {
@@ -418,25 +416,16 @@ async fn main() -> Result<()> {
         }));
     }
 
-    // eBPF datapath (Linux/Android): TC capture + antns transparent listeners.
-    // Started after the other inbounds so ports are already claimed, and
-    // before auto-route (the two are mutually exclusive by validation).
-    let ebpf_rt = if cfg.ebpf.enable {
-        Some(start_ebpf(&cfg, router.clone(), outbounds.clone()).await?)
-    } else {
-        None
-    };
-
-    if handles.is_empty() && ebpf_rt.is_none() {
+    if handles.is_empty() {
         anyhow::bail!(
-            "no inbound enabled (set mixed-port / http-port / socks-port / tproxy-port / redir-port / tun.enable / ebpf.enable / api / dns.port)"
+            "no inbound enabled (set mixed-port / http-port / socks-port / tproxy-port / redir-port / tun.enable / api / dns.port)"
         );
     }
 
     // System-wide transparent proxy (Linux/Android): nft/iptables + policy routing.
     // On failure: cleanup partial state and abort startup.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let _auto_route_guard = if cfg.auto_route.enable {
+    let _firewall_guard = if cfg.firewall.enable {
         Some(
             firewall::apply(&cfg)
                 .await
@@ -449,15 +438,12 @@ async fn main() -> Result<()> {
     tracing::info!("ant ready");
     // Graceful shutdown: abort tasks so TUN RouteGuard/RedirectGuard Drop runs
     // and cleans ip rule / nftables (same responsibility as sing-tun Close).
-    // `_auto_route_guard` Drop also runs on scope exit.
+    // `_firewall_guard` Drop also runs on scope exit.
     let aborts: Vec<_> = handles.iter().map(|h| h.abort_handle()).collect();
-    // With only the eBPF datapath running there is no task to join: wait for
-    // a signal instead of returning immediately.
-    let has_tasks = !handles.is_empty();
     tokio::select! {
-        _ = futures::future::join_all(handles), if has_tasks => {}
-        _ = shutdown_signal() => {
-            tracing::info!("signal: shutting down, cleaning TUN routes/redirect/ebpf...");
+        _ = futures::future::join_all(handles) => {}
+        _ = tokio::signal::ctrl_c() => {
+            tracing::info!("signal: shutting down, cleaning TUN routes/redirect...");
             for a in aborts {
                 a.abort();
             }
@@ -465,82 +451,13 @@ async fn main() -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         }
     }
-    // Close the eBPF admission gate first, then remove hooks, veth and antns.
-    if let Some(rt) = ebpf_rt {
-        stop_ebpf(rt).await;
-    }
     tracing::info!("ant stopped");
     Ok(())
 }
 
-/// SIGINT (Ctrl-C) or, on Unix, SIGTERM (systemd / procd / `kill`). Before
-/// SIGTERM was handled the process died without running any cleanup.
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
-}
-
-#[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-type EbpfHandle = ebpf::EbpfRuntime;
-#[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-type EbpfHandle = std::convert::Infallible;
-
-async fn start_ebpf(
-    cfg: &Config,
-    router: std::sync::Arc<Router>,
-    outbounds: std::sync::Arc<OutboundManager>,
-) -> Result<EbpfHandle> {
-    #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-    {
-        ebpf::start(cfg, router, outbounds)
-            .await
-            .context("ebpf datapath start failed")
-    }
-    #[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-    {
-        let _ = (cfg, router, outbounds);
-        anyhow::bail!(EBPF_NOT_BUILT)
-    }
-}
-
-async fn stop_ebpf(rt: EbpfHandle) {
-    #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-    {
-        rt.shutdown().await;
-    }
-    #[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-    {
-        match rt {}
-    }
-}
-
-#[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-const EBPF_NOT_BUILT: &str = "ebpf.enable=true but this binary was built without the `ebpf` feature \
-     (Linux/Android only): build ant-ebpf first, then `cargo build --release --features ebpf`";
-
 /// A listener died (e.g. port occupied): do not keep running silently.
 fn fatal_exit(what: &str, e: &anyhow::Error) -> ! {
     tracing::error!("{what} exited: {e:#}; shutting down");
-    // exit() skips destructors: remove the eBPF veth / netns / sysctls here.
-    #[cfg(all(feature = "ebpf", any(target_os = "linux", target_os = "android")))]
-    ebpf::emergency_cleanup();
     eprintln!("ant: {what} failed: {e:#}");
     std::process::exit(1);
 }
@@ -628,13 +545,10 @@ async fn check_config(path: &str, base_dir: Option<&std::path::Path>) -> Result<
             || cfg.global.tproxy_port.unwrap_or(0) > 0
             || cfg.global.redir_port.unwrap_or(0) > 0
             || cfg.tun.enable
-            || cfg.ebpf.enable
             || !cfg.global.api.trim().is_empty()
             || (cfg.dns.enable && cfg.dns.listen_port() > 0),
-        "no inbound enabled (set mixed-port / http-port / socks-port / tproxy-port / redir-port / tun.enable / ebpf.enable / api / dns.port)"
+        "no inbound enabled (set mixed-port / http-port / socks-port / tproxy-port / redir-port / tun.enable / api / dns.port)"
     );
-    #[cfg(not(all(feature = "ebpf", any(target_os = "linux", target_os = "android"))))]
-    anyhow::ensure!(!cfg.ebpf.enable, EBPF_NOT_BUILT);
 
     if cfg.dns.enable {
         let ns = cfg

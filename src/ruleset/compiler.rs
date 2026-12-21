@@ -205,7 +205,7 @@ fn ingest_domain_entry(out: &mut CompiledRuleSet, raw: &str) -> Result<()> {
         // map *.foo.com or *.*.foo.com → suffix of trailing labels without *
         let cleaned = s.trim_start_matches("*.").trim_start_matches('*').trim_start_matches('.');
         if cleaned.is_empty() {
-            tracing::debug!("skip unsupported domain wildcard: {s}");
+            tracing::warn!("skip unsupported domain wildcard: {s}");
         } else {
             push_suffix(out, cleaned);
         }
@@ -262,7 +262,7 @@ fn ingest_classical_line(out: &mut CompiledRuleSet, line: &str) -> Result<()> {
                 .trim_start_matches('*')
                 .trim_start_matches('.');
             if cleaned.is_empty() {
-                tracing::debug!("skip DOMAIN-WILDCARD: {payload}");
+                tracing::warn!("skip DOMAIN-WILDCARD: {payload}");
             } else {
                 push_suffix(out, cleaned);
             }
@@ -280,7 +280,7 @@ fn ingest_classical_line(out: &mut CompiledRuleSet, line: &str) -> Result<()> {
         "GEOIP" | "GEOSITE" | "SRC-IP-CIDR" | "SRC-IP-CIDR6" | "SRC-PORT"
         | "PROCESS-NAME" | "PROCESS-PATH" | "RULE-SET" | "MATCH" | "AND" | "OR" | "NOT"
         | "SUB-RULE" | "NETWORK" | "IN-PORT" | "IN-TYPE" | "UID" => {
-            tracing::debug!("skip unsupported classical rule type: {kind}");
+            tracing::warn!("skip unsupported classical rule type: {kind}");
         }
         _ => {
             // bare domain/cidr line without type prefix
@@ -290,10 +290,10 @@ fn ingest_classical_line(out: &mut CompiledRuleSet, line: &str) -> Result<()> {
                 } else if parts[0].contains('.') || parts[0].contains(':') {
                     push_domain(out, parts[0]);
                 } else {
-                    tracing::debug!("skip unknown classical line: {line}");
+                    tracing::warn!("skip unknown classical line: {line}");
                 }
             } else {
-                tracing::debug!("skip unknown classical rule type: {kind}");
+                tracing::warn!("skip unknown classical rule type: {kind}");
             }
         }
     }
@@ -390,15 +390,15 @@ pub fn compile_singbox_json(src: &str) -> Result<CompiledRuleSet> {
 
 fn ingest_singbox_rule(out: &mut CompiledRuleSet, rule: &SingboxRule) -> Result<()> {
     if rule.rules.is_some() {
-        tracing::debug!("skip sing-box logical rule (nested rules not supported in .ars)");
+        tracing::warn!("skip sing-box logical rule (nested rules not supported in .ars)");
         return Ok(());
     }
     if rule.kind.is_some() {
-        tracing::debug!("skip sing-box rule with `type` field");
+        tracing::warn!("skip sing-box rule with `type` field");
         return Ok(());
     }
     for k in rule.extra.keys() {
-        tracing::debug!("skip unsupported sing-box rule field: {k}");
+        tracing::warn!("skip unsupported sing-box rule field: {k}");
     }
     for d in &rule.domain {
         push_domain(out, d);
@@ -469,7 +469,7 @@ fn push_cidr(out: &mut CompiledRuleSet, cidr: &str) {
             std::net::IpAddr::V6(v6) => out.ipv6_cidrs.push((v6, 128)),
         }
     } else {
-        tracing::debug!("skip invalid ip/cidr: {cidr}");
+        tracing::warn!("skip invalid ip/cidr: {cidr}");
     }
 }
 

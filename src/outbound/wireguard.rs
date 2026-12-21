@@ -144,7 +144,7 @@ impl WireGuardOutbound {
         tokio::spawn(wire_task(tunn, udp, endpoint, tx_rx, rx_tx, stack.clone()));
 
         // Endpoint address is config data — never logged.
-        tracing::debug!("proxy node `{tag}` (wireguard) ready (mtu={mtu}, keepalive={keepalive}s)");
+        tracing::info!("proxy node `{tag}` (wireguard) ready (mtu={mtu}, keepalive={keepalive}s)");
         Ok(Self {
             tag,
             stack,
@@ -191,7 +191,7 @@ async fn wire_task(
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    tracing::debug!("wireguard: endpoint recv: {e}");
+                    tracing::warn!("wireguard: endpoint recv: {e}");
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },
@@ -211,7 +211,7 @@ async fn wire_task(
                     TunnResult::Done => {}
                     TunnResult::WriteToNetwork(p) => {
                         if let Err(e) = udp.send(p).await {
-                            tracing::debug!("wireguard: timer send: {e}");
+                            tracing::warn!("wireguard: timer send: {e}");
                         }
                     }
                     TunnResult::Err(e) => {

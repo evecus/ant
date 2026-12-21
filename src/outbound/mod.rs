@@ -181,7 +181,7 @@ impl OutboundManager {
                 .await
                 .with_context(|| format!("proxy node `{}`", cfg.name))?;
             // Server address/port come straight from the config — never logged.
-            tracing::debug!("proxy node `{}` ({}) ready", cfg.name, cfg.ty);
+            tracing::info!("proxy node `{}` ({}) ready", cfg.name, cfg.ty);
             addr_map.insert(cfg.name.clone(), (cfg.server.clone(), cfg.port));
             static_nodes.push(cfg.name.clone());
             map.insert(cfg.name.clone(), dialer);
@@ -254,7 +254,7 @@ impl OutboundManager {
                         continue;
                     }
                 };
-                tracing::debug!(
+                tracing::info!(
                     "provider `{pname}` node `{}` ({}) ready",
                     cfg.name,
                     cfg.ty

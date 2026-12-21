@@ -294,7 +294,7 @@ pub async fn run_system_stack(p: TunStackParams) -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(2)).await;
                 let mut g = w.lock().await;
                 if let Err(e) = g.flush_gro().await {
-                    tracing::debug!(err = %e, "tun: flush_gro/write to device failed");
+                    warn!(err = %e, "tun: flush_gro/write to device failed");
                 }
             }
         });
@@ -377,7 +377,7 @@ pub async fn run_system_stack(p: TunStackParams) -> Result<()> {
             if stat_last.elapsed() >= Duration::from_secs(5) {
                 let total = stat_tcp4 + stat_udp4 + stat_icmp4 + stat_other4 + stat_v6;
                 if total != stat_prev_total {
-                    tracing::debug!(
+                    info!(
                         tcp4 = stat_tcp4,
                         udp4 = stat_udp4,
                         icmp4 = stat_icmp4,
@@ -472,7 +472,7 @@ async fn accept_loop(
         let peer = crate::app::sockopt::canonical(peer);
         let nat_port = peer.port();
         let Some((orig_src, orig_dst)) = nat.lookup_back(nat_port) else {
-            tracing::debug!(nat_port, peer = %peer, "tun: accept: unknown NAT port, drop");
+            warn!(nat_port, peer = %peer, "tun: accept: unknown NAT port, drop");
             continue;
         };
         debug!(peer = %peer, src = %orig_src, dst = %orig_dst, "tun: accept ok");
@@ -564,7 +564,7 @@ async fn process_ipv4(raw: &mut [u8], rt: &StackRuntime) {
             handle_tcp_v4(raw, rt).await;
         }
         IPPROTO_TCP => {
-            tracing::debug!("tun: rx tcp4 but v4 TCP listener is not running (tcp_port_v4=0), dropped");
+            warn!("tun: rx tcp4 but v4 TCP listener is not running (tcp_port_v4=0), dropped");
         }
         IPPROTO_UDP => {
             handle_udp(raw, &raw[ihl..], true, rt).await;
@@ -705,7 +705,7 @@ async fn handle_tcp_v4(raw: &mut [u8], rt: &StackRuntime) {
             }
             tun_write(&rt.writer, raw).await;
         } else {
-            tracing::debug!(dst_port, "tun: tcp4 reverse packet but NAT entry not found");
+            warn!(dst_port, "tun: tcp4 reverse packet but NAT entry not found");
         }
         return;
     }
@@ -1017,6 +1017,6 @@ async fn run_udp_session(
 async fn tun_write(writer: &Arc<Mutex<NativeTunWriter>>, pkt: &[u8]) {
     let mut w = writer.lock().await;
     if let Err(e) = w.write_packet(pkt).await {
-        tracing::debug!(err = %e, "tun: write failed");
+        warn!(err = %e, "tun: write failed");
     }
 }

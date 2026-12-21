@@ -202,8 +202,8 @@ pub enum UdpMode {
 impl Params {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn from_config(cfg: &Config) -> Result<Self> {
-        let iar = &cfg.auto_route;
-        // `mark` is guaranteed non-zero by Config::validate_auto_route.
+        let iar = &cfg.firewall;
+        // `mark` is guaranteed non-zero by Config::validate_firewall.
         let mark = cfg.global.mark;
         let tcp_mode =
             iar.tcp_mode
@@ -442,17 +442,17 @@ fn fix_primary_gid(primary_gid: Option<u32>) -> Result<u32> {
 /// No-op when `auto-route` is disabled or bypass-type is not `gid`.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn early_prepare(cfg: &Config) -> Result<()> {
-    if !cfg.auto_route.enable {
+    if !cfg.firewall.enable {
         return Ok(());
     }
     let requested = cfg
-        .auto_route
+        .firewall
         .bypass_type
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase());
     match requested.as_deref() {
         Some("gid") => {
-            let gid = fix_primary_gid(cfg.auto_route.primary_gid)?;
+            let gid = fix_primary_gid(cfg.firewall.primary_gid)?;
             tracing::info!(
                 gid,
                 "auto-route: early GID fixed for loop prevention (before sockets)"

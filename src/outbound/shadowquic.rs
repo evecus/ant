@@ -462,7 +462,7 @@ impl ShadowquicOutbound {
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                tracing::debug!("shadowquic connect failed: {msg}");
+                tracing::warn!("shadowquic connect failed: {msg}");
                 guard.last_fail = Some((Instant::now(), msg.clone()));
                 Err(anyhow!(msg))
             }

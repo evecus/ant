@@ -20,30 +20,6 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
-/// Called with (query name, wire response) for every answer `answer_query`
-/// hands to a client (upstream and cache hits; fake-ip answers excluded).
-/// The eBPF datapath installs one to publish per-IP verdicts into the kernel
-/// before the client sees the answer.
-pub type AnswerHook = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
-
-static ANSWER_HOOK: std::sync::RwLock<Option<AnswerHook>> = std::sync::RwLock::new(None);
-
-/// Install (`Some`) or remove (`None`) the answer hook.
-#[cfg_attr(not(feature = "ebpf"), allow(dead_code))]
-pub fn set_answer_hook(hook: Option<AnswerHook>) {
-    *ANSWER_HOOK.write().unwrap_or_else(|e| e.into_inner()) = hook;
-}
-
-fn notify_answer(domain: &str, resp: &[u8]) {
-    if domain.is_empty() {
-        return;
-    }
-    let hook = ANSWER_HOOK.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(h) = hook {
-        h(domain, resp);
-    }
-}
-
 pub async fn run_dns_server(cfg: Arc<Config>, router: Arc<Router>) -> Result<()> {
     let port = cfg.dns.listen_port();
     // Effective DNS IPv6 requires top-level ipv6=true as well.
@@ -186,8 +162,6 @@ pub async fn answer_query(query: &[u8], router: &Router) -> Result<Vec<u8>> {
             if let Some(mut hit) = cache.get(&domain, qtype) {
                 cache::apply_query_id(&mut hit, query);
                 tracing::debug!("dns cache hit {domain} type={qtype}");
-                // Cached fake-ip answers are filtered by the hook (is_fakeip).
-                notify_answer(&domain, &hit);
                 return Ok(hit);
             }
         }
@@ -240,7 +214,6 @@ pub async fn answer_query(query: &[u8], router: &Router) -> Result<Vec<u8>> {
             cache_put(router, &domain, qtype, &resp, Duration::from_secs(secs as u64));
         }
     }
-    notify_answer(&domain, &resp);
     Ok(resp)
 }
 

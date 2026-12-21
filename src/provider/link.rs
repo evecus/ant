@@ -363,7 +363,7 @@ fn utls_fp(raw: Option<&String>, default_when_tls: bool) -> Option<String> {
             if UtlsFingerprint::parse(other).is_some() {
                 Some(other.to_string())
             } else {
-                tracing::debug!(fp = other, "unsupported uTLS fingerprint ignored");
+                tracing::warn!(fp = other, "unsupported uTLS fingerprint ignored");
                 None
             }
         }
@@ -718,7 +718,7 @@ fn shadowsocks(uri: &Uri) -> Option<ProxyConfig> {
     //   ss://BASE64(method:password)@host:port#name          (SIP002)
     //   ss://BASE64(method:password@host:port)#name          (legacy)
     if uri.q("plugin").is_some() {
-        tracing::debug!("ss link with `plugin` skipped (obfs/v2ray-plugin unsupported)");
+        tracing::warn!("ss link with `plugin` skipped (obfs/v2ray-plugin unsupported)");
         return None;
     }
     let (userinfo, host, port) = match &uri.user {
@@ -750,7 +750,7 @@ fn shadowsocks(uri: &Uri) -> Option<ProxyConfig> {
     // AEAD-2022 links may carry several PSKs (`psk1:psk2:…`); ant holds a
     // single PSK, so keep the first one (same as sing-box's client behaviour).
     let password = if method.starts_with("2022-") && raw_password.contains(':') {
-        tracing::debug!("ss 2022 link carries multiple PSKs; using the first");
+        tracing::warn!("ss 2022 link carries multiple PSKs; using the first");
         raw_password.split(':').next().unwrap_or(raw_password).to_string()
     } else {
         raw_password.to_string()
